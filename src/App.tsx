@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { PHARMACY_CONFIG } from '../config';
+import { PHARMACY_CONFIG, CATEGORY_ICONS } from '../config';
 
 export interface Product {
   id: string;
