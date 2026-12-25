@@ -188,11 +188,13 @@ export default function App() {
         </div>
       </div>
 
-      {loading && <p className="info-text">جاري تحديث الأسعار...</p>}
-
       <main className="grid">
-        {filteredProducts.map((product) => (
-          <article key={product.id} className="card">
+        {filteredProducts.map((product, index) => (
+          <article
+            key={product.id}
+            className="card product-card"
+            style={{ animationDelay: `${Math.min(index * 45, 360)}ms` }}
+          >
             <div className="card-top">
               <span className="category-tag">{product.category}</span>
               {product.offer && <span className="badge">{product.offer}</span>}
@@ -201,12 +203,21 @@ export default function App() {
             <p className="price">{product.price} د.ل</p>
             <button
               type="button"
-              className="add-btn"
+              className="add-btn add-to-cart-btn"
               disabled={!product.inStock}
               onClick={() => addToCart(product)}
             >
               {product.inStock ? 'أضف إلى السلة' : 'غير متوفر حالياً'}
             </button>
+          </article>
+        ))}
+      </main>
+
+      <aside className="cart">
+        <h2 className={cart.length > 0 ? 'cart-bounce' : ''}>
+          سلة الطلب ({cart.reduce((s, i) => s + i.quantity, 0)})
+        </h2>
+
           </article>
         ))}
       </main>
