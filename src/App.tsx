@@ -188,7 +188,7 @@ export default function App() {
         </div>
       </div>
 
-      <main className="grid">
+       <main className="grid">
         {filteredProducts.map((product, index) => (
           <article
             key={product.id}
@@ -217,7 +217,6 @@ export default function App() {
         <h2 className={cart.length > 0 ? 'cart-bounce' : ''}>
           سلة الطلب ({cart.reduce((s, i) => s + i.quantity, 0)})
         </h2>
-
           </article>
         ))}
       </main>
