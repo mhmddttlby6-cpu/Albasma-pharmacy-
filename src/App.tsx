@@ -10,71 +10,58 @@ export interface Product {
   offer?: string;
 }
 
-const FALLBACK_PRODUCTS: Product[] = [
-  {
-    id: '1',
-    name: 'can baby',
-    category: 'الحليب',
-    price: 45,
-    inStock: true,
-    offer: 'عرض خاص',
-  },
-  {
-    id: '2',
-    name: 'cream larosh',
-    category: 'منتجات العناية بالبشرة و الشعر',
-    price: 68,
-    inStock: true,
-  },
-  {
-    id: '3',
-    name: 'will woman',
-    category: 'الفيتامينات',
-    price: 52,
-    inStock: true,
-    offer: 'الأكثر طلباً',
-  },
-];
-
 interface CartItem {
   product: Product;
   quantity: number;
 }
 
 export default function App() {
-  const [products, setProducts] = useState<Product[]>(FALLBACK_PRODUCTS);
+  const [products, setProducts] = useState<Product[]>([]);
   const [activeCategory, setActiveCategory] = useState<string>('الكل');
   const [search, setSearch] = useState<string>('');
   const [cart, setCart] = useState<CartItem[]>([]);
-  const [loading, setLoading] = useState<boolean>(false);
+  const [loading, setLoading] = useState<boolean>(true);
+  const [errorMsg, setErrorMsg] = useState<string>('');
 
   useEffect(() => {
     const url = PHARMACY_CONFIG.appsScriptExecUrl;
-    if (!url) return;
+    if (!url) {
+      setErrorMsg('رابط Google Sheets غير مضبوط في config.ts');
+      setLoading(false);
+      return;
+    }
 
     let cancelled = false;
     setLoading(true);
+    setErrorMsg('');
 
     fetch(url)
-      .then((res) => res.json())
+      .then((res) => {
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return res.json();
+      })
       .then((data) => {
         if (cancelled) return;
         const list = Array.isArray(data) ? data : data?.products;
-        if (Array.isArray(list) && list.length > 0) {
-          setProducts(
-            list.map((item: any, idx: number) => ({
-              id: String(item.id ?? idx + 1),
-              name: String(item.name ?? ''),
-              category: String(item.category ?? 'الادوية'),
-              price: Number(item.price ?? 0),
-              inStock: item.inStock !== false,
-              offer: item.offer ? String(item.offer) : undefined,
-            }))
-          );
+        if (!Array.isArray(list)) {
+          setErrorMsg('صيغة البيانات القادمة من Google Sheets غير صحيحة.');
+          return;
         }
+        setProducts(
+          list.map((item: any, idx: number) => ({
+            id: String(item.id ?? idx + 1),
+            name: String(item.name ?? ''),
+            category: String(item.category ?? 'الادوية'),
+            price: Number(item.price ?? 0),
+            inStock: item.inStock !== false,
+            offer: item.offer ? String(item.offer) : undefined,
+          }))
+        );
       })
       .catch(() => {
-        if (!cancelled) setProducts(FALLBACK_PRODUCTS);
+        if (!cancelled) {
+          setErrorMsg('تعذر جلب المنتجات من Google Sheets. تحقق من رابط النشر (/exec) وصلاحية الوصول Anyone.');
+        }
       })
       .finally(() => {
         if (!cancelled) setLoading(false);
@@ -188,7 +175,11 @@ export default function App() {
         </div>
       </div>
 
-      {loading && <p className="info-text">جاري تحديث الأسعار...</p>}
+      {loading && <p className="info-text">جاري تحميل المنتجات من Google Sheets...</p>}
+      {errorMsg && <p className="info-text">{errorMsg}</p>}
+      {!loading && !errorMsg && filteredProducts.length === 0 && (
+        <p className="info-text">لا توجد منتجات مطابقة حالياً.</p>
+      )}
 
       <main className="grid">
         {filteredProducts.map((product, index) => (
@@ -251,4 +242,3 @@ export default function App() {
     </div>
   );
 }
-
