@@ -4,7 +4,7 @@ export const PHARMACY_CONFIG = {
   appsScriptExecUrl: 'https://script.google.com/macros/s/AKfycbzOkYjntDIQ7m29fvT_ZMwayQcMelTLMbCwYythbS-fZyUpPE1bBwIf9aUPsuhP0uQWbA/exec',
   categories: [
     'الكل',
-    'الادوية',
+    'الأدوية',
     'المعدات الطبية',
     'مستلزمات الام و الطفل',
     'الحفاظات',
