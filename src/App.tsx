@@ -175,14 +175,15 @@ export default function App() {
         />
         <div className="categories">
           {PHARMACY_CONFIG.categories.map((cat) => (
-            <button
-              key={cat}
-              type="button"
-              className={`cat-btn ${activeCategory === cat ? 'active' : ''}`}
-              onClick={() => setActiveCategory(cat)}
-            >
-              {cat}
-            </button>
+                      <button
+            key={cat}
+            type="button"
+            className={`category-pill ${activeCategory === cat ? 'active' : ''}`}
+            onClick={() => setActiveCategory(cat)}
+          >
+            <span className="cat-icon">{CATEGORY_ICONS[cat] ?? '📦'}</span>
+            <span>{cat}</span>
+          </button>
           ))}
         </div>
       </div>
