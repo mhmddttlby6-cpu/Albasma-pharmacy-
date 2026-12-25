@@ -1,6 +1,6 @@
 export const PHARMACY_CONFIG = {
   name: 'صيدلية البسمة المركزية',
-  whatsappNumber: '218900000000',
+  whatsappNumber: '2180921702647',
   appsScriptExecUrl: '',
   categories: [
     'الكل',
