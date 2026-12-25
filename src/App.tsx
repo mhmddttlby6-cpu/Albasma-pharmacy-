@@ -175,20 +175,22 @@ export default function App() {
         />
         <div className="categories">
           {PHARMACY_CONFIG.categories.map((cat) => (
-                      <button
-            key={cat}
-            type="button"
-            className={`category-pill ${activeCategory === cat ? 'active' : ''}`}
-            onClick={() => setActiveCategory(cat)}
-          >
-            <span className="cat-icon">{CATEGORY_ICONS[cat] ?? '📦'}</span>
-            <span>{cat}</span>
-          </button>
+            <button
+              key={cat}
+              type="button"
+              className={`category-pill ${activeCategory === cat ? 'active' : ''}`}
+              onClick={() => setActiveCategory(cat)}
+            >
+              <span className="cat-icon">{CATEGORY_ICONS[cat] ?? '📦'}</span>
+              <span>{cat}</span>
+            </button>
           ))}
         </div>
       </div>
 
-       <main className="grid">
+      {loading && <p className="info-text">جاري تحديث الأسعار...</p>}
+
+      <main className="grid">
         {filteredProducts.map((product, index) => (
           <article
             key={product.id}
@@ -217,12 +219,6 @@ export default function App() {
         <h2 className={cart.length > 0 ? 'cart-bounce' : ''}>
           سلة الطلب ({cart.reduce((s, i) => s + i.quantity, 0)})
         </h2>
-          </article>
-        ))}
-      </main>
-
-      <aside className="cart">
-        <h2>سلة الطلب ({cart.reduce((s, i) => s + i.quantity, 0)})</h2>
         {cart.length === 0 ? (
           <p className="info-text">السلة فارغة حالياً.</p>
         ) : (
@@ -255,3 +251,4 @@ export default function App() {
     </div>
   );
 }
+
