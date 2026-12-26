@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { Component, useEffect, useMemo, useState } from 'react';
 import { CATEGORY_ICONS, PHARMACY_CONFIG } from '../config';
 import logoImg from '../logo.png';
 
@@ -29,8 +29,54 @@ type PageKey = 'home' | 'products' | 'bundles' | 'cart' | 'about';
 const DEFAULT_SCRIPT_URL =
   'https://script.google.com/macros/s/AKfycbzOkYjntDIQ7m29fvT_ZMwayQcMelTLMbCwYythbS-fZyUpPE1bBwIf9aUPsuhP0uQWbA/exec';
 
+function toNum(val: unknown, fallback = 0): number {
+  if (typeof val === 'number' && Number.isFinite(val)) return val;
+  if (typeof val === 'string') {
+    const cleaned = val.replace(/[^\d.-]/g, '');
+    const parsed = Number(cleaned);
+    if (Number.isFinite(parsed) && cleaned !== '') return parsed;
+  }
+  return fallback;
+}
+
+function toBool(val: unknown, fallback: boolean): boolean {
+  if (typeof val === 'boolean') return val;
+  if (typeof val === 'number') return val !== 0;
+  if (typeof val === 'string') {
+    const s = val.trim().toLowerCase();
+    if (['true', '1', 'yes', 'نعم', 'متوفر', 'available'].includes(s)) return true;
+    if (['false', '0', 'no', 'لا', 'غير متوفر', 'out'].includes(s)) return false;
+  }
+  return fallback;
+}
+
+function normalizeProduct(raw: Record<string, unknown>, index: number): Product {
+  const price = toNum(raw.price, 0);
+  const oldPriceRaw = raw.oldPrice !== undefined ? raw.oldPrice : raw.old_price;
+  const oldPriceNum = toNum(oldPriceRaw, 0);
+  const discountNum = toNum(raw.discountPercent ?? raw.discount_percent, 0);
+  const stockRaw = raw.inStock !== undefined ? raw.inStock : raw.stock;
+
+  return {
+    id: String(raw.id ?? index + 1),
+    name: String(raw.name ?? '').trim() || `صنف #${index + 1}`,
+    category: String(raw.category ?? 'الأدوية').trim() || 'الأدوية',
+    subcategory: String(raw.subcategory ?? '').trim(),
+    price,
+    oldPrice: oldPriceNum > 0 ? oldPriceNum : undefined,
+    discountPercent: discountNum > 0 ? discountNum : undefined,
+    inStock: toBool(stockRaw, true),
+    image: String(raw.image ?? '').trim(),
+    unit: String(raw.unit ?? '').trim(),
+    featured: toBool(raw.featured, false),
+    isBundle: toBool(raw.isBundle ?? raw.is_bundle, false),
+    deliverable: toBool(raw.deliverable, true),
+    description: String(raw.description ?? '').trim(),
+  };
+}
+
 function resolveImageSrc(raw?: string): string {
-  const val = (raw || '').trim();
+  const val = String(raw || '').trim();
   if (!val) return '';
   if (val.startsWith('http://') || val.startsWith('https://') || val.startsWith('data:')) {
     return val;
@@ -40,8 +86,41 @@ function resolveImageSrc(raw?: string): string {
 }
 
 function buildWhatsAppUrl(message: string): string {
-  const phone = PHARMACY_CONFIG.whatsappNumber.replace(/[^\d]/g, '');
+  const phone = String(PHARMACY_CONFIG.whatsappNumber || '').replace(/[^\d]/g, '');
   return `https://wa.me/${phone}?text=${encodeURIComponent(message)}`;
+}
+
+class ErrorBoundary extends Component<
+  { children: React.ReactNode },
+  { hasError: boolean; message: string }
+> {
+  constructor(props: { children: React.ReactNode }) {
+    super(props);
+    this.state = { hasError: false, message: '' };
+  }
+  static getDerivedStateFromError(err: Error) {
+    return { hasError: true, message: err?.message || 'حدث خطأ غير متوقع' };
+  }
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div dir="rtl" style={{ padding: '24px', fontFamily: 'system-ui, sans-serif' }}>
+          <h2>تعذر عرض الصفحة</h2>
+          <p>{this.state.message}</p>
+          <button
+            type="button"
+            onClick={() => {
+              localStorage.removeItem('albasma_cart_v1');
+              window.location.reload();
+            }}
+          >
+            إعادة تحميل وتصفير السلة
+          </button>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
 }
 
 const BikeIcon: React.FC<{ size?: number }> = ({ size = 16 }) => (
@@ -64,7 +143,7 @@ const BikeIcon: React.FC<{ size?: number }> = ({ size = 16 }) => (
   </svg>
 );
 
-export default function App() {
+function PharmacyApp() {
   const [page, setPage] = useState<PageKey>('home');
   const [products, setProducts] = useState<Product[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
@@ -80,7 +159,14 @@ export default function App() {
   const [cart, setCart] = useState<CartItem[]>(() => {
     try {
       const saved = localStorage.getItem('albasma_cart_v1');
-      return saved ? JSON.parse(saved) : [];
+      const parsed = saved ? JSON.parse(saved) : [];
+      if (!Array.isArray(parsed)) return [];
+      return parsed
+        .filter((item) => item && item.product)
+        .map((item) => ({
+          product: normalizeProduct(item.product as Record<string, unknown>, 0),
+          quantity: Math.max(1, toNum(item.quantity, 1)),
+        }));
     } catch {
       return [];
     }
@@ -111,7 +197,10 @@ export default function App() {
         const data = await res.json();
         if (cancelled) return;
         if (data && data.ok && Array.isArray(data.products)) {
-          setProducts(data.products);
+          const normalized = data.products.map((row: Record<string, unknown>, idx: number) =>
+            normalizeProduct(row, idx)
+          );
+          setProducts(normalized);
         } else {
           setErrorMsg('تعذر قراءة المنتجات من جدول البيانات.');
         }
@@ -131,12 +220,12 @@ export default function App() {
   }, []);
 
   const cartCount = useMemo(
-    () => cart.reduce((sum, item) => sum + item.quantity, 0),
+    () => cart.reduce((sum, item) => sum + toNum(item.quantity, 0), 0),
     [cart]
   );
 
   const cartTotal = useMemo(
-    () => cart.reduce((sum, item) => sum + item.product.price * item.quantity, 0),
+    () => cart.reduce((sum, item) => sum + toNum(item.product.price, 0) * toNum(item.quantity, 0), 0),
     [cart]
   );
 
@@ -150,14 +239,6 @@ export default function App() {
     [products]
   );
 
-  const offerProducts = useMemo(
-    () =>
-      products.filter(
-        (p) => (p.discountPercent && p.discountPercent > 0) || (p.oldPrice && p.oldPrice > p.price)
-      ),
-    [products]
-  );
-
   const filteredProducts = useMemo(() => {
     return products.filter((p) => {
       if (page === 'bundles') {
@@ -167,11 +248,7 @@ export default function App() {
         if (p.category !== selectedCategory) return false;
       }
 
-      if (
-        (selectedCategory === 'الأدوية' || page === 'products') &&
-        selectedCategory === 'الأدوية' &&
-        selectedSubcategory !== 'الكل'
-      ) {
+      if (selectedCategory === 'الأدوية' && selectedSubcategory !== 'الكل') {
         if ((p.subcategory || '').trim() !== selectedSubcategory) return false;
       }
 
@@ -223,29 +300,30 @@ export default function App() {
   }
 
   function openInquiryWhatsApp(product?: Product) {
+    const price = toNum(product?.price, 0);
     const text = product
       ? `مرحباً ${PHARMACY_CONFIG.name}، أود الاستفسار عن الصنف: ${product.name}${
           product.unit ? ` (${product.unit})` : ''
-        } - السعر: ${product.price} د.ل`
+        } - السعر: ${price.toFixed(2)} د.ل`
       : `مرحباً ${PHARMACY_CONFIG.name}، أود الاستفسار مع الصيدلي.`;
     window.open(buildWhatsAppUrl(text), '_blank', 'noopener,noreferrer');
   }
 
   function submitOrderWhatsApp() {
     if (cart.length === 0) return;
-    const lines = cart.map(
-      (item, idx) =>
-        `${idx + 1}. ${item.product.name}${item.product.unit ? ` (${item.product.unit})` : ''} × ${
-          item.quantity
-        } = ${(item.product.price * item.quantity).toFixed(2)} د.ل`
-    );
+    const lines = cart.map((item, idx) => {
+      const unitPrice = toNum(item.product.price, 0);
+      return `${idx + 1}. ${item.product.name}${item.product.unit ? ` (${item.product.unit})` : ''} × ${
+        item.quantity
+      } = ${(unitPrice * item.quantity).toFixed(2)} د.ل`;
+    });
     const msg = [
       `طلب جديد من ${PHARMACY_CONFIG.name}`,
       customerName ? `الاسم: ${customerName}` : '',
       customerAddress ? `العنوان: ${customerAddress}` : '',
       '--- الأصناف ---',
       ...lines,
-      `الإجمالي: ${cartTotal.toFixed(2)} د.ل`,
+      `الإجمالي: ${toNum(cartTotal, 0).toFixed(2)} د.ل`,
       customerNotes ? `ملاحظات: ${customerNotes}` : '',
     ]
       .filter(Boolean)
@@ -274,6 +352,8 @@ export default function App() {
     const imgSrc = resolveImageSrc(product.image);
     const discount = getDiscountBadge(product);
     const canDeliver = product.deliverable !== false;
+    const price = toNum(product.price, 0);
+    const oldPrice = toNum(product.oldPrice, 0);
 
     return (
       <article
@@ -376,11 +456,11 @@ export default function App() {
 
         <div style={{ display: 'flex', alignItems: 'baseline', gap: '8px' }}>
           <strong style={{ fontSize: '18px', color: PHARMACY_CONFIG.theme.primary }}>
-            {product.price.toFixed(2)} د.ل
+            {price > 0 ? `${price.toFixed(2)} د.ل` : 'يُحدد مع الصيدلي'}
           </strong>
-          {product.oldPrice && product.oldPrice > product.price && (
+          {oldPrice > price && price > 0 && (
             <span style={{ fontSize: '13px', color: '#94A3B8', textDecoration: 'line-through' }}>
-              {product.oldPrice.toFixed(2)}
+              {oldPrice.toFixed(2)}
             </span>
           )}
         </div>
@@ -437,7 +517,6 @@ export default function App() {
         paddingBottom: '48px',
       }}
     >
-      {/* الهيدر الكبير مع الشعار وشريط الصفحات */}
       <header
         style={{
           background: `linear-gradient(135deg, ${PHARMACY_CONFIG.theme.primary}, #085A75)`,
@@ -551,7 +630,6 @@ export default function App() {
             </div>
           </div>
 
-          {/* شريط الصفحات العلوي */}
           <nav style={{ display: 'flex', gap: '8px', overflowX: 'auto', paddingBottom: '4px' }}>
             {navItems.map((item) => {
               const active = page === item.key;
@@ -605,8 +683,7 @@ export default function App() {
           </div>
         )}
 
-        {/* صفحة عن الصيدلية */}
-        {page === 'about' && (
+        {!loading && page === 'about' && (
           <section
             style={{
               background: '#fff',
@@ -628,535 +705,280 @@ export default function App() {
               <strong>ساعات العمل:</strong> {PHARMACY_CONFIG.about.workingHours}
             </div>
             <div>
-              <strong>رقم التواصل:</strong> {PHARMACY_CONFIG.about.phoneDisplay}
+              <strong>الهاتف:</strong> {PHARMACY_CONFIG.about.phoneDisplay}
             </div>
             <div>
               <strong>التوصيل:</strong> {PHARMACY_CONFIG.about.deliveryNote}
             </div>
-            <div
-              style={{
-                background: '#FFFBEB',
-                border: '1px solid #FDE68A',
-                padding: '12px',
-                borderRadius: '12px',
-                fontSize: '14px',
-              }}
-            >
-              {PHARMACY_CONFIG.about.safetyNote}
-            </div>
-            <div style={{ marginTop: '8px' }}>
-              <button
-                type="button"
-                onClick={() => openInquiryWhatsApp()}
-                style={{
-                  background: PHARMACY_CONFIG.theme.primary,
-                  color: '#fff',
-                  border: 'none',
-                  borderRadius: '12px',
-                  padding: '12px 20px',
-                  fontWeight: 700,
-                  cursor: 'pointer',
-                }}
-              >
-                تواصل مع الصيدلي عبر واتساب
-              </button>
+            <div>
+              <strong>تنبيه صيدلاني:</strong> {PHARMACY_CONFIG.about.safetyNote}
             </div>
           </section>
         )}
 
-        {/* صفحة السلة والطلب */}
-        {page === 'cart' && (
+        {!loading && page === 'cart' && (
           <section
             style={{
               background: '#fff',
               borderRadius: '20px',
               padding: '20px',
               boxShadow: '0 8px 24px rgba(0,0,0,0.06)',
+              display: 'grid',
+              gap: '14px',
             }}
           >
-            <h2 style={{ marginTop: 0 }}>السلة وإتمام الطلب</h2>
+            <h2 style={{ margin: 0 }}>السلة والطلب</h2>
             {cart.length === 0 ? (
-              <p style={{ color: '#64748B' }}>السلة فارغة حالياً.</p>
+              <p style={{ margin: 0, color: '#64748B' }}>السلة فارغة حالياً.</p>
             ) : (
               <>
-                <div style={{ display: 'grid', gap: '10px', marginBottom: '20px' }}>
-                  {cart.map((item) => (
-                    <div
-                      key={item.product.id}
-                      style={{
-                        display: 'flex',
-                        flexWrap: 'wrap',
-                        alignItems: 'center',
-                        justifyContent: 'space-between',
-                        gap: '12px',
-                        padding: '12px',
-                        borderRadius: '14px',
-                        background: PHARMACY_CONFIG.theme.surface,
-                      }}
-                    >
-                      <div>
-                        <strong>{item.product.name}</strong>
-                        <div style={{ fontSize: '13px', color: '#64748B' }}>
-                          {item.product.price.toFixed(2)} د.ل للصنف
-                        </div>
-                      </div>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                        <button
-                          type="button"
-                          onClick={() => updateQty(item.product.id, -1)}
-                          style={{ width: '32px', height: '32px', borderRadius: '8px', border: '1px solid #CBD5E1' }}
-                        >
-                          -
-                        </button>
-                        <strong>{item.quantity}</strong>
-                        <button
-                          type="button"
-                          onClick={() => updateQty(item.product.id, 1)}
-                          style={{ width: '32px', height: '32px', borderRadius: '8px', border: '1px solid #CBD5E1' }}
-                        >
-                          +
-                        </button>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-
-                <div style={{ display: 'grid', gap: '10px', marginBottom: '16px' }}>
-                  <input
-                    type="text"
-                    placeholder="الاسم الكامل"
-                    value={customerName}
-                    onChange={(e) => setCustomerName(e.target.value)}
-                    style={{ padding: '12px', borderRadius: '12px', border: '1px solid #CBD5E1' }}
-                  />
-                  <input
-                    type="text"
-                    placeholder="عنوان التوصيل أو المنطقة"
-                    value={customerAddress}
-                    onChange={(e) => setCustomerAddress(e.target.value)}
-                    style={{ padding: '12px', borderRadius: '12px', border: '1px solid #CBD5E1' }}
-                  />
-                  <textarea
-                    placeholder="ملاحظات إضافية للصيدلي"
-                    value={customerNotes}
-                    onChange={(e) => setCustomerNotes(e.target.value)}
-                    rows={3}
-                    style={{ padding: '12px', borderRadius: '12px', border: '1px solid #CBD5E1' }}
-                  />
-                </div>
-
-                <div
-                  style={{
-                    display: 'flex',
-                    flexWrap: 'wrap',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    gap: '12px',
-                  }}
-                >
-                  <strong style={{ fontSize: '20px', color: PHARMACY_CONFIG.theme.primary }}>
-                    الإجمالي: {cartTotal.toFixed(2)} د.ل
-                  </strong>
-                  <button
-                    type="button"
-                    onClick={submitOrderWhatsApp}
+                {cart.map((item) => (
+                  <div
+                    key={item.product.id}
                     style={{
-                      background: '#25D366',
-                      color: '#fff',
-                      border: 'none',
-                      borderRadius: '14px',
-                      padding: '14px 24px',
-                      fontWeight: 800,
-                      fontSize: '15px',
-                      cursor: 'pointer',
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      borderBottom: '1px solid #E2E8F0',
+                      paddingBottom: '10px',
                     }}
                   >
-                    إرسال الطلب عبر واتساب
-                  </button>
-                </div>
+                    <div>
+                      <strong>{item.product.name}</strong>
+                      <div style={{ fontSize: '13px', color: '#64748B' }}>
+                        {toNum(item.product.price, 0).toFixed(2)} د.ل
+                      </div>
+                    </div>
+                    <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+                      <button type="button" onClick={() => updateQty(item.product.id, -1)}>
+                        -
+                      </button>
+                      <span>{item.quantity}</span>
+                      <button type="button" onClick={() => updateQty(item.product.id, 1)}>
+                        +
+                      </button>
+                    </div>
+                  </div>
+                ))}
+                <input
+                  placeholder="الاسم"
+                  value={customerName}
+                  onChange={(e) => setCustomerName(e.target.value)}
+                  style={{ padding: '10px', borderRadius: '10px', border: '1px solid #CBD5E1' }}
+                />
+                <input
+                  placeholder="العنوان"
+                  value={customerAddress}
+                  onChange={(e) => setCustomerAddress(e.target.value)}
+                  style={{ padding: '10px', borderRadius: '10px', border: '1px solid #CBD5E1' }}
+                />
+                <input
+                  placeholder="ملاحظات"
+                  value={customerNotes}
+                  onChange={(e) => setCustomerNotes(e.target.value)}
+                  style={{ padding: '10px', borderRadius: '10px', border: '1px solid #CBD5E1' }}
+                />
+                <strong>الإجمالي: {toNum(cartTotal, 0).toFixed(2)} د.ل</strong>
+                <button
+                  type="button"
+                  onClick={submitOrderWhatsApp}
+                  style={{
+                    background: '#25D366',
+                    color: '#fff',
+                    border: 'none',
+                    borderRadius: '12px',
+                    padding: '12px',
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                  }}
+                >
+                  إرسال الطلب عبر واتساب
+                </button>
               </>
             )}
           </section>
         )}
 
-        {/* الصفحات الرئيسية / المنتجات / الباقات */}
-        {(page === 'home' || page === 'products' || page === 'bundles') && !loading && (
+        {!loading && page !== 'about' && page !== 'cart' && (
           <>
-            {/* شريط البحث والفلاتر */}
-            <section
+            <div
               style={{
-                background: '#fff',
-                borderRadius: '18px',
-                padding: '14px',
-                marginBottom: '18px',
-                display: 'grid',
-                gap: '12px',
-                boxShadow: '0 4px 16px rgba(0,0,0,0.04)',
+                display: 'flex',
+                flexWrap: 'wrap',
+                gap: '10px',
+                marginBottom: '16px',
+                alignItems: 'center',
               }}
             >
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '10px' }}>
+              <input
+                type="search"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="ابحث عن دواء أو منتج..."
+                style={{
+                  flex: '1 1 240px',
+                  padding: '10px 14px',
+                  borderRadius: '12px',
+                  border: '1px solid #CBD5E1',
+                  background: '#fff',
+                }}
+              />
+              <label style={{ display: 'inline-flex', gap: '6px', alignItems: 'center' }}>
                 <input
-                  type="search"
-                  placeholder="ابحث عن دواء، باقة، حليب، أو عرض..."
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  style={{
-                    flex: '1 1 260px',
-                    padding: '12px 14px',
-                    borderRadius: '12px',
-                    border: '1px solid #CBD5E1',
-                    fontSize: '14px',
-                  }}
+                  type="checkbox"
+                  checked={onlyDeliverable}
+                  onChange={(e) => setOnlyDeliverable(e.target.checked)}
                 />
-                <button
-                  type="button"
-                  onClick={() => setOnlyDeliverable((v) => !v)}
-                  style={{
-                    padding: '10px 14px',
-                    borderRadius: '12px',
-                    border: '1px solid #CBD5E1',
-                    background: onlyDeliverable ? '#E6F7ED' : '#fff',
-                    color: onlyDeliverable ? PHARMACY_CONFIG.theme.accent : '#334155',
-                    fontWeight: 700,
-                    cursor: 'pointer',
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: '6px',
-                  }}
-                >
-                  <BikeIcon size={16} />
-                  قابل للتوصيل فقط
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setOnlyDiscounted((v) => !v)}
-                  style={{
-                    padding: '10px 14px',
-                    borderRadius: '12px',
-                    border: '1px solid #CBD5E1',
-                    background: onlyDiscounted ? '#FEF2F2' : '#fff',
-                    color: onlyDiscounted ? PHARMACY_CONFIG.theme.danger : '#334155',
-                    fontWeight: 700,
-                    cursor: 'pointer',
-                  }}
-                >
-                  العروض والتخفيضات
-                </button>
+                متاح للتوصيل
+              </label>
+              <label style={{ display: 'inline-flex', gap: '6px', alignItems: 'center' }}>
+                <input
+                  type="checkbox"
+                  checked={onlyDiscounted}
+                  onChange={(e) => setOnlyDiscounted(e.target.checked)}
+                />
+                عروض وخصومات
+              </label>
+            </div>
+
+            {page !== 'bundles' && (
+              <div style={{ display: 'flex', gap: '8px', overflowX: 'auto', marginBottom: '14px' }}>
+                {PHARMACY_CONFIG.categories.map((cat) => (
+                  <button
+                    key={cat}
+                    type="button"
+                    onClick={() => {
+                      setSelectedCategory(cat);
+                      setSelectedSubcategory('الكل');
+                    }}
+                    style={{
+                      whiteSpace: 'nowrap',
+                      padding: '8px 12px',
+                      borderRadius: '999px',
+                      border: '1px solid #CBD5E1',
+                      background: selectedCategory === cat ? PHARMACY_CONFIG.theme.primary : '#fff',
+                      color: selectedCategory === cat ? '#fff' : '#0F172A',
+                      cursor: 'pointer',
+                      fontWeight: 600,
+                    }}
+                  >
+                    {CATEGORY_ICONS[cat] || ''} {cat}
+                  </button>
+                ))}
               </div>
-
-              {page !== 'bundles' && (
-                <div style={{ display: 'flex', gap: '8px', overflowX: 'auto', paddingBottom: '4px' }}>
-                  {PHARMACY_CONFIG.categories.map((cat) => {
-                    const active = selectedCategory === cat;
-                    return (
-                      <button
-                        key={cat}
-                        type="button"
-                        onClick={() => {
-                          setSelectedCategory(cat);
-                          setSelectedSubcategory('الكل');
-                        }}
-                        style={{
-                          whiteSpace: 'nowrap',
-                          padding: '8px 12px',
-                          borderRadius: '10px',
-                          border: active ? 'none' : '1px solid #E2E8F0',
-                          background: active ? PHARMACY_CONFIG.theme.primary : '#F8FAFC',
-                          color: active ? '#fff' : '#0F172A',
-                          fontWeight: 700,
-                          fontSize: '13px',
-                          cursor: 'pointer',
-                        }}
-                      >
-                        {CATEGORY_ICONS[cat] || ''} {cat}
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-
-              {page !== 'bundles' && selectedCategory === 'الأدوية' && (
-                <div style={{ display: 'flex', gap: '8px', overflowX: 'auto', paddingBottom: '2px' }}>
-                  {PHARMACY_CONFIG.medicineSubcategories.map((sub) => {
-                    const active = selectedSubcategory === sub;
-                    return (
-                      <button
-                        key={sub}
-                        type="button"
-                        onClick={() => setSelectedSubcategory(sub)}
-                        style={{
-                          whiteSpace: 'nowrap',
-                          padding: '6px 12px',
-                          borderRadius: '999px',
-                          border: 'none',
-                          background: active ? PHARMACY_CONFIG.theme.accent : '#E2E8F0',
-                          color: active ? '#fff' : '#1E293B',
-                          fontWeight: 700,
-                          fontSize: '12px',
-                          cursor: 'pointer',
-                        }}
-                      >
-                        {sub}
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-            </section>
-
-            {/* أقسام سريعة في الصفحة الرئيسية */}
-            {page === 'home' && offerProducts.length > 0 && (
-              <section style={{ marginBottom: '24px' }}>
-                <h2 style={{ margin: '0 0 12px', fontSize: '20px' }}>أحدث التخفيضات والعروض</h2>
-                <div
-                  style={{
-                    display: 'grid',
-                    gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))',
-                    gap: '14px',
-                  }}
-                >
-                  {offerProducts.slice(0, 4).map(renderProductCard)}
-                </div>
-              </section>
             )}
 
-            {page === 'home' && bundleProducts.length > 0 && (
-              <section style={{ marginBottom: '24px' }}>
-                <h2 style={{ margin: '0 0 12px', fontSize: '20px' }}>الباقات المميزة</h2>
-                <div
-                  style={{
-                    display: 'grid',
-                    gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))',
-                    gap: '14px',
-                  }}
-                >
-                  {bundleProducts.slice(0, 4).map(renderProductCard)}
-                </div>
-              </section>
+            {selectedCategory === 'الأدوية' && page !== 'bundles' && (
+              <div style={{ display: 'flex', gap: '8px', overflowX: 'auto', marginBottom: '16px' }}>
+                {PHARMACY_CONFIG.medicineSubcategories.map((sub) => (
+                  <button
+                    key={sub}
+                    type="button"
+                    onClick={() => setSelectedSubcategory(sub)}
+                    style={{
+                      whiteSpace: 'nowrap',
+                      padding: '6px 12px',
+                      borderRadius: '10px',
+                      border: '1px solid #CBD5E1',
+                      background: selectedSubcategory === sub ? '#085A75' : '#F8FAFC',
+                      color: selectedSubcategory === sub ? '#fff' : '#334155',
+                      cursor: 'pointer',
+                      fontSize: '13px',
+                    }}
+                  >
+                    {sub}
+                  </button>
+                ))}
+              </div>
             )}
 
-            {/* شبكة المنتجات الرئيسية */}
-            <section>
-              <h2 style={{ margin: '0 0 12px', fontSize: '20px' }}>
-                {page === 'bundles'
-                  ? 'جميع الباقات'
-                  : selectedCategory === 'الكل'
-                  ? 'كل المنتجات'
-                  : selectedCategory}
-              </h2>
-              {filteredProducts.length === 0 ? (
-                <div
-                  style={{
-                    background: '#fff',
-                    borderRadius: '16px',
-                    padding: '32px',
-                    textAlign: 'center',
-                    color: '#64748B',
-                  }}
-                >
-                  لا توجد أصناف مطابقة للبحث أو التصفية الحالية.
-                </div>
-              ) : (
-                <div
-                  style={{
-                    display: 'grid',
-                    gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))',
-                    gap: '14px',
-                  }}
-                >
-                  {filteredProducts.map(renderProductCard)}
-                </div>
-              )}
-            </section>
+            <div
+              style={{
+                display: 'grid',
+                gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))',
+                gap: '14px',
+              }}
+            >
+              {filteredProducts.map(renderProductCard)}
+            </div>
           </>
         )}
       </main>
 
-      {/* صفحة تفاصيل الصنف المستقلة */}
       {activeProduct && (
         <div
+          onClick={() => setActiveProduct(null)}
           style={{
             position: 'fixed',
             inset: 0,
-            background: 'rgba(15, 23, 42, 0.65)',
-            zIndex: 60,
+            background: 'rgba(15, 23, 42, 0.55)',
             display: 'flex',
-            flexDirection: 'column',
-            justifyContent: 'flex-end',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: '16px',
+            zIndex: 60,
           }}
         >
           <div
+            onClick={(e) => e.stopPropagation()}
             style={{
               background: '#fff',
-              borderTopLeftRadius: '24px',
-              borderTopRightRadius: '24px',
-              maxHeight: '90vh',
-              overflowY: 'auto',
-              padding: '20px 18px 96px',
-              position: 'relative',
+              borderRadius: '20px',
+              padding: '20px',
+              maxWidth: '460px',
+              width: '100%',
+              display: 'grid',
+              gap: '12px',
             }}
           >
-            <button
-              type="button"
-              onClick={() => setActiveProduct(null)}
-              style={{
-                position: 'sticky',
-                top: 0,
-                float: 'left',
-                background: '#F1F5F9',
-                border: 'none',
-                borderRadius: '10px',
-                padding: '8px 14px',
-                fontWeight: 700,
-                cursor: 'pointer',
-              }}
-            >
-              إغلاق ✕
-            </button>
-
-            <div
-              style={{
-                height: '220px',
-                borderRadius: '18px',
-                background: PHARMACY_CONFIG.theme.surface,
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                overflow: 'hidden',
-                marginBottom: '16px',
-              }}
-            >
-              {resolveImageSrc(activeProduct.image) ? (
-                <img
-                  src={resolveImageSrc(activeProduct.image)}
-                  alt={activeProduct.name}
-                  style={{ width: '100%', height: '100%', objectFit: 'contain' }}
-                />
-              ) : (
-                <span style={{ fontSize: '64px' }}>💊</span>
-              )}
-            </div>
-
-            <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginBottom: '8px' }}>
-              <span
-                style={{
-                  background: '#E8F4F8',
-                  color: PHARMACY_CONFIG.theme.primary,
-                  padding: '4px 10px',
-                  borderRadius: '8px',
-                  fontWeight: 700,
-                  fontSize: '12px',
-                }}
-              >
-                {activeProduct.category}
-              </span>
-              {activeProduct.subcategory && (
-                <span
-                  style={{
-                    background: '#F1F5F9',
-                    padding: '4px 10px',
-                    borderRadius: '8px',
-                    fontSize: '12px',
-                  }}
-                >
-                  {activeProduct.subcategory}
-                </span>
-              )}
-              <span
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: '5px',
-                  background: activeProduct.deliverable !== false ? '#E6F7ED' : '#F1F5F9',
-                  color: activeProduct.deliverable !== false ? PHARMACY_CONFIG.theme.accent : '#64748B',
-                  padding: '4px 10px',
-                  borderRadius: '8px',
-                  fontSize: '12px',
-                  fontWeight: 700,
-                }}
-              >
-                <BikeIcon size={14} />
-                {activeProduct.deliverable !== false ? 'متاح للتوصيل' : 'من الصيدلية فقط'}
-              </span>
-            </div>
-
-            <h2 style={{ margin: '0 0 8px' }}>{activeProduct.name}</h2>
-            <div style={{ fontSize: '22px', fontWeight: 800, color: PHARMACY_CONFIG.theme.primary }}>
-              {activeProduct.price.toFixed(2)} د.ل
-              {activeProduct.oldPrice && activeProduct.oldPrice > activeProduct.price && (
-                <span
-                  style={{
-                    marginRight: '10px',
-                    fontSize: '15px',
-                    color: '#94A3B8',
-                    textDecoration: 'line-through',
-                  }}
-                >
-                  {activeProduct.oldPrice.toFixed(2)}
-                </span>
-              )}
-            </div>
-
-            <p style={{ marginTop: '14px', lineHeight: 1.7, color: '#334155' }}>
-              {activeProduct.description ||
-                'لا توجد تفاصيل إضافية مسجلة لهذا الصنف حالياً. يمكنك الاستفسار مباشرة مع الصيدلي.'}
-            </p>
-
-            {/* شريط سفلي ثابت: إضافة للسلة أو استفسار واتساب */}
-            <div
-              style={{
-                position: 'fixed',
-                bottom: 0,
-                left: 0,
-                right: 0,
-                background: '#fff',
-                borderTop: '1px solid #E2E8F0',
-                padding: '12px 16px',
-                display: 'flex',
-                gap: '10px',
-                zIndex: 70,
-              }}
-            >
+            <h3 style={{ margin: 0 }}>{activeProduct.name}</h3>
+            {activeProduct.description && <p style={{ margin: 0 }}>{activeProduct.description}</p>}
+            <strong>{toNum(activeProduct.price, 0).toFixed(2)} د.ل</strong>
+            <div style={{ display: 'flex', gap: '8px' }}>
               <button
                 type="button"
-                disabled={!activeProduct.inStock}
                 onClick={() => {
                   addToCart(activeProduct, 1);
                   setActiveProduct(null);
                 }}
                 style={{
                   flex: 1,
-                  padding: '14px',
-                  borderRadius: '14px',
-                  border: 'none',
-                  background: activeProduct.inStock ? PHARMACY_CONFIG.theme.accent : '#CBD5E1',
+                  background: PHARMACY_CONFIG.theme.accent,
                   color: '#fff',
-                  fontWeight: 800,
-                  cursor: activeProduct.inStock ? 'pointer' : 'not-allowed',
+                  border: 'none',
+                  borderRadius: '10px',
+                  padding: '10px',
+                  fontWeight: 700,
                 }}
               >
-                {activeProduct.inStock ? 'إضافة للسلة' : 'غير متوفر'}
+                أضف للسلة
               </button>
               <button
                 type="button"
                 onClick={() => openInquiryWhatsApp(activeProduct)}
                 style={{
-                  flex: 1,
-                  padding: '14px',
-                  borderRadius: '14px',
-                  border: 'none',
                   background: '#25D366',
                   color: '#fff',
-                  fontWeight: 800,
-                  cursor: 'pointer',
+                  border: 'none',
+                  borderRadius: '10px',
+                  padding: '10px 14px',
+                  fontWeight: 700,
                 }}
               >
-                استفسار عبر واتساب
+                استفسار
               </button>
             </div>
           </div>
         </div>
       )}
     </div>
+  );
+}
+
+export default function App() {
+  return (
+    <ErrorBoundary>
+      <PharmacyApp />
+    </ErrorBoundary>
   );
 }
