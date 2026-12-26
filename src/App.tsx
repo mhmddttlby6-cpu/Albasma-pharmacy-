@@ -941,4 +941,374 @@ function PharmacyApp() {
                   right: 10,
                   top: '50%',
                   transform: 'translateY(-50%)',
+                  background: 'none',
+                  border: 'none',
+                  cursor: 'pointer',
+                  fontSize: 15,
+                }}
+              >
+                🔎
+              </button>
+            </div>
+
+            <div style={{ display: 'flex', gap: 8, marginRight: 'auto' }}>
+              <button
+                type="button"
+                onClick={() =>
+                  window.open(
+                    buildWhatsAppUrl(`مرحباً ${PHARMACY_CONFIG.name}، أود الاستشارة مع الصيدلي.`),
+                    '_blank',
+                    'noopener,noreferrer'
+                  )
+                }
+                style={{
+                  background: '#25d366',
+                  color: '#fff',
+                  border: 'none',
+                  borderRadius: 999,
+                  padding: '9px 15px',
+                  fontWeight: 800,
+                  fontSize: 13,
+                  cursor: 'pointer',
+                }}
+              >
+                واتساب
+              </button>
+              <button
+                type="button"
+                onClick={() => setPage('cart')}
+                style={{
+                  background: 'var(--primary)',
+                  color: '#fff',
+                  border: 'none',
+                  borderRadius: 999,
+                  padding: '9px 16px',
+                  fontWeight: 800,
+                  fontSize: 13,
+                  cursor: 'pointer',
+                }}
+              >
+                السلة ({cartCount})
+              </button>
+            </div>
+          </div>
+        </div>
+      </header>
+
+      <main className="albasma-container" style={{ marginTop: 20, flex: 1 }}>
+        {loading && (
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))', gap: 14 }}>
+            {Array.from({ length: 8 }).map((_, i) => (
+              <div key={i} className="albasma-skeleton" />
+            ))}
+          </div>
+        )}
+
+        {errorMsg && (
+          <div
+            style={{
+              background: '#fef2f2',
+              border: '1px solid #fecaca',
+              color: '#991b1b',
+              padding: 14,
+              borderRadius: 16,
+              marginBottom: 16,
+            }}
+          >
+            {errorMsg}
+          </div>
+        )}
+
+        {!loading && page === 'home' && (
+          <div style={{ display: 'grid', gap: 28 }}>
+            <section
+              className="albasma-hero"
+              onMouseEnter={() => setPausedSlider(true)}
+              onMouseLeave={() => setPausedSlider(false)}
+              onTouchStart={(e) => {
+                touchStartX.current = e.touches[0]?.clientX ?? null;
+              }}
+              onTouchEnd={(e) => {
+                if (touchStartX.current === null) return;
+                const endX = e.changedTouches[0]?.clientX ?? touchStartX.current;
+                const diff = touchStartX.current - endX;
+                if (Math.abs(diff) > 40) {
+                  setSlideIndex((prev) =>
+                    diff > 0
+                      ? (prev + 1) % heroSlides.length
+                      : (prev - 1 + heroSlides.length) % heroSlides.length
+                  );
+                }
+                touchStartX.current = null;
+              }}
+            >
+              <div
+                style={{
+                  position: 'relative',
+                  zIndex: 2,
+                  display: 'grid',
+                  gridTemplateColumns: currentSlideImg ? 'repeat(auto-fit, minmax(260px, 1fr))' : '1fr',
+                  gap: 22,
+                  alignItems: 'center',
+                }}
+              >
+                <div>
+                  <span
+                    style={{
+                      display: 'inline-block',
+                      background: 'rgba(255,255,255,0.2)',
+                      padding: '4px 12px',
+                      borderRadius: 999,
+                      fontSize: 12,
+                      fontWeight: 800,
+                      marginBottom: 10,
+                    }}
+                  >
+                    {currentSlide?.badge || 'عرض مميز'}
+                  </span>
+                  <h1 style={{ margin: '0 0 10px', fontSize: 'clamp(22px, 3.8vw, 34px)', fontWeight: 900 }}>
+                    {currentSlide?.title}
+                  </h1>
+                  <p style={{ margin: '0 0 18px', fontSize: 15, lineHeight: 1.7, opacity: 0.95 }}>
+                    {currentSlide?.subtitle}
+                  </p>
+                  <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (linkedSlideProduct) openProductModal(linkedSlideProduct);
+                        else {
+                          setOnlyDiscounted(true);
+                          setPage('products');
+                        }
+                      }}
+                      style={{
+                        background: '#fff',
+                        color: 'var(--primary)',
+                        border: 'none',
+                        borderRadius: 12,
+                        padding: '11px 20px',
+                        fontWeight: 800,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      {linkedSlideProduct ? 'عرض المنتج' : 'تصفح العروض'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setOnlyDiscounted(false);
+                        setSelectedCategory('الكل');
+                        setPage('products');
+                      }}
+                      style={{
+                        background: 'rgba(255,255,255,0.16)',
+                        color: '#fff',
+                        border: '1px solid rgba(255,255,255,0.4)',
+                        borderRadius: 12,
+                        padding: '11px 20px',
+                        fontWeight: 700,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      كل المنتجات
+                    </button>
+                  </div>
+                </div>
+                {currentSlideImg && (
+                  <img
+                    src={currentSlideImg}
+                    alt={currentSlide?.title || PHARMACY_CONFIG.name}
+                    style={{ width: '100%', maxHeight: 260, objectFit: 'contain', borderRadius: 18 }}
+                  />
+                )}
+              </div>
+            </section>
+
+            <section style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))', gap: 14 }}>
+              {(offerProducts.length > 0 ? offerProducts : products).slice(0, 8).map(renderProductCard)}
+            </section>
+          </div>
+        )}
+
+        {!loading && (page === 'products' || page === 'bundles') && (
+          <section style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))', gap: 14 }}>
+            {filteredProducts.map(renderProductCard)}
+          </section>
+        )}
+
+        {!loading && page === 'search' && (
+          <section style={{ display: 'grid', gap: 16 }}>
+            <h2 style={{ margin: 0 }}>
+              {searchQuery.trim() ? `نتائج البحث عن «${searchQuery.trim()}»` : 'البحث'}
+            </h2>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))', gap: 14 }}>
+              {(searchQuery.trim() ? searchResults : products.slice(0, 4)).map(renderProductCard)}
+            </div>
+          </section>
+        )}
+
+        {!loading && page === 'wishlist' && (
+          <section style={{ display: 'grid', gap: 16 }}>
+            <h2 style={{ margin: 0 }}>المفضلة ({wishlistProducts.length})</h2>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))', gap: 14 }}>
+              {wishlistProducts.map(renderProductCard)}
+            </div>
+          </section>
+        )}
+
+        {!loading && page === 'cart' && (
+          <section className="albasma-cart-grid">
+            <div style={{ background: '#fff', borderRadius: 20, padding: 18, border: '1px solid var(--line)' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 12 }}>
+                <strong>المرحلة {checkoutStep} من 3</strong>
+                {cart.length > 0 && (
+                  <button type="button" onClick={clearCart}>
+                    إفراغ السلة
+                  </button>
+                )}
+              </div>
+              {cart.map((item) => (
+                <div key={item.product.id} style={{ display: 'flex', justifyContent: 'space-between', padding: '8px 0' }}>
+                  <span>{item.product.name} × {item.quantity}</span>
+                  <div style={{ display: 'flex', gap: 6 }}>
+                    <button type="button" onClick={() => updateQty(item.product.id, -1)}>-</button>
+                    <button type="button" onClick={() => updateQty(item.product.id, 1)}>+</button>
+                  </div>
+                </div>
+              ))}
+              <div style={{ display: 'grid', gap: 8, marginTop: 12 }}>
+                <input placeholder="الاسم" value={customerName} onChange={(e) => setCustomerName(e.target.value)} />
+                <input placeholder="العنوان" value={customerAddress} onChange={(e) => setCustomerAddress(e.target.value)} />
+                <input placeholder="ملاحظات" value={customerNotes} onChange={(e) => setCustomerNotes(e.target.value)} />
+              </div>
+            </div>
+            <aside style={{ background: '#fff', borderRadius: 20, padding: 18, border: '1px solid var(--line)', height: 'fit-content' }}>
+              <div>الإجمالي: <strong>{formatPrice(cartTotal)}</strong></div>
+              <button
+                type="button"
+                onClick={buildWhatsAppOrder}
+                disabled={cart.length === 0}
+                style={{ marginTop: 12, width: '100%', padding: 12, borderRadius: 12, border: 'none', background: '#25d366', color: '#fff', fontWeight: 800 }}
+              >
+                إرسال الطلب عبر واتساب
+              </button>
+            </aside>
+          </section>
+        )}
+
+        {!loading && page === 'about' && (
+          <section style={{ background: '#fff', borderRadius: 20, padding: 20, border: '1px solid var(--line)' }}>
+            <h2>{PHARMACY_CONFIG.name}</h2>
+            <p>{PHARMACY_CONFIG.about.tagline}</p>
+            <p>{PHARMACY_CONFIG.about.safetyNote}</p>
+          </section>
+        )}
+      </main>
+
+      {cartCount > 0 && page !== 'cart' && (
+        <button type="button" className="albasma-fab" onClick={() => setPage('cart')}>
+          السلة ({cartCount}) · {cartTotal.toFixed(0)} د.ل
+        </button>
+      )}
+
+      <nav className="albasma-mobile-nav">
+        {mobileNavItems.map((item) => (
+          <button
+            key={item.key}
+            type="button"
+            onClick={() => setPage(item.key)}
+            style={{ border: 'none', background: 'transparent', fontWeight: 800, fontSize: 11 }}
+          >
+            <div>{item.icon}</div>
+            <div>{item.shortLabel}</div>
+          </button>
+        ))}
+      </nav>
+
+      {activeProduct && (
+        <div className="albasma-modal-backdrop" onClick={() => setActiveProduct(null)}>
+          <div className="albasma-modal-card" onClick={(e) => e.stopPropagation()}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <h3 style={{ margin: 0 }}>{activeProduct.name}</h3>
+              <button type="button" onClick={() => setActiveProduct(null)}>✕</button>
+            </div>
+            {resolveImageSrc(activeProduct.image) && (
+              <div
+                onMouseMove={(e) => {
+                  if (!zoomed) return;
+                  const r = e.currentTarget.getBoundingClientRect();
+                  setPan({
+                    x: ((e.clientX - r.left) / r.width) * 100,
+                    y: ((e.clientY - r.top) / r.height) * 100,
+                  });
+                }}
+                onClick={() => setZoomed((z) => !z)}
+                style={{ height: 260, overflow: 'hidden', borderRadius: 14, margin: '12px 0', cursor: zoomed ? 'zoom-out' : 'zoom-in' }}
+              >
+                <img
+                  src={resolveImageSrc(activeProduct.image)}
+                  alt={activeProduct.name}
+                  style={{
+                    width: '100%',
+                    height: '100%',
+                    objectFit: 'contain',
+                    transformOrigin: `${pan.x}% ${pan.y}%`,
+                    transform: zoomed ? 'scale(1.85)' : 'scale(1)',
+                  }}
+                />
+              </div>
+            )}
+            <div style={{ display: 'flex', gap: 8, marginBottom: 10 }}>
+              <button type="button" onClick={() => setModalTab('desc')}>الوصف</button>
+              <button type="button" onClick={() => setModalTab('details')}>المعلومات</button>
+              <button type="button" onClick={() => toggleWishlist(activeProduct.id)}>
+                {wishlistSet.has(activeProduct.id) ? '♥ في المفضلة' : '♡ مفضلة'}
+              </button>
+            </div>
+            <p>
+              {modalTab === 'desc'
+                ? activeProduct.description || 'لا يوجد وصف إضافي.'
+                : `${activeProduct.category} — ${activeProduct.unit || '—'}`}
+            </p>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+              <strong>{formatPrice(toNum(activeProduct.price, 0) * modalQty)}</strong>
+              <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                <button type="button" onClick={() => setModalQty((q) => Math.max(1, q - 1))}>-</button>
+                <span>{modalQty}</span>
+                <button type="button" onClick={() => setModalQty((q) => q + 1)}>+</button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    addToCart(activeProduct, modalQty);
+                    setActiveProduct(null);
+                  }}
+                >
+                  أضف للسلة
+                </button>
+              </div>
+            </div>
+            {relatedProducts.length > 0 && (
+              <div style={{ marginTop: 14, display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                {relatedProducts.map((rel) => (
+                  <button key={rel.id} type="button" onClick={() => openProductModal(rel)}>
+                    {rel.name}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+export default function App() {
+  return (
+    <ErrorBoundary>
+      <PharmacyApp />
+    </ErrorBoundary>
+  );
+}
 
