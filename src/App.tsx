@@ -34,7 +34,7 @@ export interface CartItem {
   quantity: number;
 }
 
-type PageKey = 'home' | 'products' | 'bundles' | 'cart' | 'about';
+type PageKey = 'home' | 'products' | 'bundles' | 'search' | 'wishlist' | 'cart' | 'about';
 
 const DEFAULT_SCRIPT_URL =
   'https://script.google.com/macros/s/AKfycbzOkYjntDIQ7m29fvT_ZMwayQcMelTLMbCwYythbS-fZyUpPE1bBwIf9aUPsuhP0uQWbA/exec';
@@ -113,9 +113,7 @@ const STORE_STYLES = `
     object-fit: contain;
     transition: transform 0.32s cubic-bezier(0.22, 1, 0.36, 1);
   }
-  .albasma-card:hover .albasma-card-img-wrap img {
-    transform: scale(1.07);
-  }
+  .albasma-card:hover .albasma-card-img-wrap img { transform: scale(1.07); }
   .albasma-hero {
     position: relative;
     border-radius: 28px;
@@ -175,12 +173,20 @@ const STORE_STYLES = `
     background: #fff;
     border-radius: 24px;
     padding: 22px;
-    max-width: 620px;
+    max-width: 720px;
     width: 100%;
     max-height: 92vh;
     overflow-y: auto;
     animation: popIn 0.22s ease-out;
     box-shadow: 0 28px 60px rgba(15, 23, 42, 0.35);
+  }
+  .albasma-cart-grid {
+    display: grid;
+    gap: 20px;
+    grid-template-columns: 1fr;
+  }
+  @media (min-width: 900px) {
+    .albasma-cart-grid { grid-template-columns: minmax(0, 1fr) 340px; }
   }
   .albasma-mobile-nav {
     position: fixed;
@@ -231,6 +237,38 @@ function toBool(val: unknown, fallback: boolean): boolean {
     if (['false', '0', 'no', 'لا', 'غير متوفر', 'out'].includes(s)) return false;
   }
   return fallback;
+}
+
+function normalizeArabic(text: string): string {
+  return String(text || '')
+    .toLowerCase()
+    .replace(/[\u064B-\u065F\u0670]/g, '')
+    .replace(/[أإآ]/g, 'ا')
+    .replace(/ة/g, 'ه')
+    .replace(/ى/g, 'ي')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function getDiscountPercent(p: { price: number; oldPrice?: number; discountPercent?: number }): number {
+  if (p.discountPercent && p.discountPercent > 0) return Math.round(p.discountPercent);
+  if (p.oldPrice && p.oldPrice > p.price && p.oldPrice > 0) {
+    return Math.round(((p.oldPrice - p.price) / p.oldPrice) * 100);
+  }
+  return 0;
+}
+
+function matchesSearch(product: Product, query: string): boolean {
+  const q = normalizeArabic(query);
+  if (!q) return true;
+  const hay = normalizeArabic(
+    `${product.name} ${product.category} ${product.subcategory || ''} ${product.description || ''}`
+  );
+  return hay.includes(q);
+}
+
+function formatPrice(value: number): string {
+  return `${toNum(value, 0).toFixed(2)} د.ل`;
 }
 
 function normalizeProduct(raw: Record<string, unknown>, index: number): Product {
@@ -305,7 +343,6 @@ class ErrorBoundary extends Component<
     return this.props.children;
   }
 }
-
 const BikeIcon: React.FC<{ size?: number }> = ({ size = 16 }) => (
   <svg
     width={size}
@@ -337,6 +374,7 @@ function PharmacyApp() {
   const [selectedSubcategory, setSelectedSubcategory] = useState<string>('الكل');
   const [onlyDeliverable, setOnlyDeliverable] = useState<boolean>(false);
   const [onlyDiscounted, setOnlyDiscounted] = useState<boolean>(false);
+  const [onlyInStock, setOnlyInStock] = useState<boolean>(false);
   const [searchQuery, setSearchQuery] = useState<string>('');
 
   const [slideIndex, setSlideIndex] = useState<number>(0);
@@ -344,6 +382,8 @@ function PharmacyApp() {
   const touchStartX = useRef<number | null>(null);
 
   const [activeProduct, setActiveProduct] = useState<Product | null>(null);
+  const [modalQty, setModalQty] = useState<number>(1);
+  const [modalTab, setModalTab] = useState<'desc' | 'details'>('desc');
   const [zoomed, setZoomed] = useState<boolean>(false);
   const [pan, setPan] = useState<{ x: number; y: number }>({ x: 50, y: 50 });
   const [addedId, setAddedId] = useState<string>('');
@@ -364,6 +404,17 @@ function PharmacyApp() {
     }
   });
 
+  const [wishlist, setWishlist] = useState<string[]>(() => {
+    try {
+      const saved = localStorage.getItem('albasma_wishlist_v1');
+      const parsed = saved ? JSON.parse(saved) : [];
+      return Array.isArray(parsed) ? parsed.map(String) : [];
+    } catch {
+      return [];
+    }
+  });
+
+  const [checkoutStep, setCheckoutStep] = useState<1 | 2 | 3>(1);
   const [customerName, setCustomerName] = useState<string>('');
   const [customerAddress, setCustomerAddress] = useState<string>('');
   const [customerNotes, setCustomerNotes] = useState<string>('');
@@ -376,6 +427,14 @@ function PharmacyApp() {
       // ignore
     }
   }, [cart]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('albasma_wishlist_v1', JSON.stringify(wishlist));
+    } catch {
+      // ignore
+    }
+  }, [wishlist]);
 
   useEffect(() => {
     let cancelled = false;
@@ -437,16 +496,20 @@ function PharmacyApp() {
     [cart]
   );
 
+  const wishlistSet = useMemo(() => new Set(wishlist), [wishlist]);
+
+  const wishlistProducts = useMemo(
+    () => products.filter((p) => wishlistSet.has(p.id)),
+    [products, wishlistSet]
+  );
+
   const bundleProducts = useMemo(
     () => products.filter((p) => p.isBundle || p.category === 'الباقات'),
     [products]
   );
 
   const offerProducts = useMemo(
-    () =>
-      products.filter(
-        (p) => (p.discountPercent && p.discountPercent > 0) || (p.oldPrice && p.oldPrice > p.price)
-      ),
+    () => products.filter((p) => getDiscountPercent(p) > 0),
     [products]
   );
 
@@ -454,16 +517,11 @@ function PharmacyApp() {
     if (offers.length > 0) return offers;
     if (offerProducts.length > 0) {
       return offerProducts.slice(0, 6).map((p) => {
-        const disc =
-          p.discountPercent && p.discountPercent > 0
-            ? Math.round(p.discountPercent)
-            : p.oldPrice && p.oldPrice > p.price
-            ? Math.round(((p.oldPrice - p.price) / p.oldPrice) * 100)
-            : 0;
+        const disc = getDiscountPercent(p);
         return {
           id: p.id,
           title: p.name,
-          subtitle: p.description || `${p.category} — ${toNum(p.price, 0).toFixed(2)} د.ل`,
+          subtitle: p.description || `${p.category} — ${formatPrice(p.price)}`,
           image: p.image,
           badge: disc > 0 ? `خصم ${disc}%` : 'عرض خاص',
           productId: p.id,
@@ -510,17 +568,9 @@ function PharmacyApp() {
         if ((p.subcategory || '').trim() !== selectedSubcategory) return false;
       }
       if (onlyDeliverable && p.deliverable === false) return false;
-      if (onlyDiscounted) {
-        const hasDisc =
-          Boolean(p.discountPercent && p.discountPercent > 0) ||
-          Boolean(p.oldPrice && p.oldPrice > p.price);
-        if (!hasDisc) return false;
-      }
-      if (searchQuery.trim()) {
-        const q = searchQuery.trim().toLowerCase();
-        const hay = `${p.name} ${p.category} ${p.subcategory || ''} ${p.description || ''}`.toLowerCase();
-        if (!hay.includes(q)) return false;
-      }
+      if (onlyInStock && !p.inStock) return false;
+      if (onlyDiscounted && getDiscountPercent(p) <= 0) return false;
+      if (searchQuery.trim() && !matchesSearch(p, searchQuery)) return false;
       return true;
     });
   }, [
@@ -529,19 +579,39 @@ function PharmacyApp() {
     selectedCategory,
     selectedSubcategory,
     onlyDeliverable,
+    onlyInStock,
     onlyDiscounted,
     searchQuery,
   ]);
 
+  const searchResults = useMemo(() => {
+    if (!searchQuery.trim()) return [];
+    return products.filter((p) => matchesSearch(p, searchQuery));
+  }, [products, searchQuery]);
+
+  const relatedProducts = useMemo(() => {
+    if (!activeProduct) return [];
+    return products
+      .filter((p) => p.id !== activeProduct.id && p.category === activeProduct.category)
+      .slice(0, 4);
+  }, [products, activeProduct]);
+
+  function toggleWishlist(productId: string) {
+    setWishlist((prev) =>
+      prev.includes(productId) ? prev.filter((id) => id !== productId) : [...prev, productId]
+    );
+  }
+
   function addToCart(product: Product, qty = 1) {
+    const safeQty = Math.max(1, qty);
     setCart((prev) => {
       const existing = prev.find((i) => i.product.id === product.id);
       if (existing) {
         return prev.map((i) =>
-          i.product.id === product.id ? { ...i, quantity: i.quantity + qty } : i
+          i.product.id === product.id ? { ...i, quantity: i.quantity + safeQty } : i
         );
       }
-      return [...prev, { product, quantity: qty }];
+      return [...prev, { product, quantity: safeQty }];
     });
     setAddedId(product.id);
     window.setTimeout(() => setAddedId((prev) => (prev === product.id ? '' : prev)), 1100);
@@ -555,7 +625,16 @@ function PharmacyApp() {
     );
   }
 
+  function clearCart() {
+    if (window.confirm('هل تريد إفراغ السلة بالكامل؟')) {
+      setCart([]);
+      setCheckoutStep(1);
+    }
+  }
+
   function openProductModal(product: Product) {
+    setModalQty(1);
+    setModalTab('desc');
     setZoomed(false);
     setPan({ x: 50, y: 50 });
     setActiveProduct(product);
@@ -564,9 +643,9 @@ function PharmacyApp() {
   function buildWhatsAppOrder() {
     const lines = cart.map(
       (item, i) =>
-        `${i + 1}. ${item.product.name} × ${item.quantity} = ${(
+        `${i + 1}. ${item.product.name} × ${item.quantity} = ${formatPrice(
           toNum(item.product.price, 0) * item.quantity
-        ).toFixed(2)} د.ل`
+        )}`
     );
     const msg = [
       `طلب جديد من ${PHARMACY_CONFIG.name}`,
@@ -574,11 +653,12 @@ function PharmacyApp() {
       customerAddress ? `العنوان: ${customerAddress}` : '',
       '--- الأصناف ---',
       ...lines,
-      `الإجمالي: ${cartTotal.toFixed(2)} د.ل`,
+      `الإجمالي: ${formatPrice(cartTotal)}`,
       customerNotes ? `ملاحظات: ${customerNotes}` : '',
     ]
       .filter(Boolean)
       .join('\n');
+    setCheckoutStep(3);
     window.open(buildWhatsAppUrl(msg), '_blank', 'noopener,noreferrer');
   }
 
@@ -592,34 +672,67 @@ function PharmacyApp() {
     const imgSrc = resolveImageSrc(product.image);
     const price = toNum(product.price, 0);
     const oldPrice = toNum(product.oldPrice, 0);
-    const discount =
-      product.discountPercent && product.discountPercent > 0
-        ? Math.round(product.discountPercent)
-        : oldPrice > price && price > 0
-        ? Math.round(((oldPrice - price) / oldPrice) * 100)
-        : 0;
+    const discount = getDiscountPercent(product);
     const isAdded = addedId === product.id;
+    const isSaved = wishlistSet.has(product.id);
 
     return (
       <article key={product.id} className="albasma-card">
-        {discount > 0 && (
-          <span
+        <div
+          style={{
+            position: 'absolute',
+            top: 12,
+            right: 12,
+            left: 12,
+            zIndex: 3,
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            pointerEvents: 'none',
+          }}
+        >
+          {discount > 0 ? (
+            <span
+              style={{
+                background: 'var(--danger)',
+                color: '#fff',
+                fontSize: 11,
+                fontWeight: 800,
+                padding: '3px 10px',
+                borderRadius: 999,
+              }}
+            >
+              -{discount}%
+            </span>
+          ) : (
+            <span />
+          )}
+
+          <button
+            type="button"
+            aria-label={isSaved ? 'إزالة من المفضلة' : 'إضافة إلى المفضلة'}
+            onClick={(e) => {
+              e.stopPropagation();
+              toggleWishlist(product.id);
+            }}
             style={{
-              position: 'absolute',
-              top: 12,
-              right: 12,
-              zIndex: 3,
-              background: 'var(--danger)',
-              color: '#fff',
-              fontSize: 11,
-              fontWeight: 800,
-              padding: '3px 10px',
-              borderRadius: 999,
+              pointerEvents: 'auto',
+              width: 34,
+              height: 34,
+              borderRadius: '50%',
+              border: '1px solid #e2e8f0',
+              background: 'rgba(255,255,255,0.95)',
+              color: isSaved ? '#e11d48' : '#64748b',
+              cursor: 'pointer',
+              fontSize: 16,
+              display: 'inline-flex',
+              alignItems: 'center',
+              justifyContent: 'center',
             }}
           >
-            -{discount}%
-          </span>
-        )}
+            {isSaved ? '♥' : '♡'}
+          </button>
+        </div>
 
         <div className="albasma-card-img-wrap" onClick={() => openProductModal(product)}>
           {imgSrc ? (
@@ -677,8 +790,8 @@ function PharmacyApp() {
         </div>
 
         <div style={{ display: 'flex', alignItems: 'baseline', gap: 8 }}>
-          <strong style={{ fontSize: 17, color: 'var(--primary)' }}>
-            {price > 0 ? `${price.toFixed(2)} د.ل` : 'يُحدد مع الصيدلي'}
+          <strong style={{ fontSize: 17, color: 'var(--primary)', fontVariantNumeric: 'tabular-nums' }}>
+            {price > 0 ? formatPrice(price) : 'يُحدد مع الصيدلي'}
           </strong>
           {oldPrice > price && price > 0 && (
             <span style={{ fontSize: 12, color: '#94a3b8', textDecoration: 'line-through' }}>
@@ -732,13 +845,19 @@ function PharmacyApp() {
     );
   };
 
-  const navItems: { key: PageKey; label: string; icon: string }[] = [
-    { key: 'home', label: 'الرئيسية', icon: '🏠' },
-    { key: 'products', label: 'المنتجات', icon: '💊' },
-    { key: 'bundles', label: `الباقات (${bundleProducts.length})`, icon: '🎁' },
-    { key: 'cart', label: `السلة (${cartCount})`, icon: '🛒' },
-    { key: 'about', label: 'عن الصيدلية', icon: 'ℹ️' },
+  const navItems: { key: PageKey; label: string; shortLabel: string; icon: string }[] = [
+    { key: 'home', label: 'الرئيسية', shortLabel: 'الرئيسية', icon: '🏠' },
+    { key: 'products', label: 'المنتجات', shortLabel: 'المنتجات', icon: '💊' },
+    { key: 'bundles', label: `الباقات (${bundleProducts.length})`, shortLabel: 'الباقات', icon: '🎁' },
+    { key: 'search', label: 'البحث', shortLabel: 'البحث', icon: '🔎' },
+    { key: 'wishlist', label: `المفضلة (${wishlist.length})`, shortLabel: 'المفضلة', icon: '♥' },
+    { key: 'cart', label: `السلة (${cartCount})`, shortLabel: 'السلة', icon: '🛒' },
+    { key: 'about', label: 'عن الصيدلية', shortLabel: 'عنا', icon: 'ℹ️' },
   ];
+
+  const mobileNavItems = navItems.filter((n) =>
+    ['home', 'products', 'search', 'wishlist', 'cart'].includes(n.key)
+  );
 
   return (
     <div dir="rtl" className="albasma-shell">
@@ -793,15 +912,15 @@ function PharmacyApp() {
               </div>
             </div>
 
-            <div style={{ position: 'relative', flex: '1 1 260px', maxWidth: 500 }}>
+            <div style={{ position: 'relative', flex: '1 1 260px', maxWidth: 480 }}>
               <input
                 type="search"
                 value={searchQuery}
-                onChange={(e) => {
-                  setSearchQuery(e.target.value);
-                  if (page !== 'products' && page !== 'bundles') setPage('products');
+                onChange={(e) => setSearchQuery(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') setPage('search');
                 }}
-                placeholder="ابحث عن دواء، فيتامين، أو عناية..."
+                placeholder="ابحث عن دواء، فيتامين (مثال: اوميغا)..."
                 style={{
                   width: '100%',
                   boxSizing: 'border-box',
@@ -813,650 +932,12 @@ function PharmacyApp() {
                   outline: 'none',
                 }}
               />
-              <span style={{ position: 'absolute', right: 14, top: '50%', transform: 'translateY(-50%)' }}>
-                🔎
-              </span>
-            </div>
-
-            <div style={{ display: 'flex', gap: 8, marginRight: 'auto' }}>
               <button
                 type="button"
-                onClick={() =>
-                  window.open(
-                    buildWhatsAppUrl(`مرحباً ${PHARMACY_CONFIG.name}، أود الاستشارة مع الصيدلي.`),
-                    '_blank',
-                    'noopener,noreferrer'
-                  )
-                }
+                aria-label="تنفيذ البحث"
+                onClick={() => setPage('search')}
                 style={{
-                  background: '#25d366',
-                  color: '#fff',
-                  border: 'none',
-                  borderRadius: 999,
-                  padding: '9px 15px',
-                  fontWeight: 800,
-                  fontSize: 13,
-                  cursor: 'pointer',
-                }}
-              >
-                واتساب
-              </button>
-              <button
-                type="button"
-                onClick={() => setPage('cart')}
-                style={{
-                  background: 'var(--primary)',
-                  color: '#fff',
-                  border: 'none',
-                  borderRadius: 999,
-                  padding: '9px 16px',
-                  fontWeight: 800,
-                  fontSize: 13,
-                  cursor: 'pointer',
-                }}
-              >
-                السلة ({cartCount})
-              </button>
-            </div>
-          </div>
-
-          <nav style={{ display: 'flex', gap: 6, overflowX: 'auto', marginTop: 10 }}>
-            {navItems.map((item) => (
-              <button
-                key={item.key}
-                type="button"
-                onClick={() => {
-                  setPage(item.key);
-                  if (item.key === 'products') setSelectedCategory('الكل');
-                }}
-                style={{
-                  border: 'none',
-                  borderRadius: 999,
-                  padding: '6px 14px',
-                  fontSize: 13,
-                  fontWeight: 700,
-                  whiteSpace: 'nowrap',
-                  cursor: 'pointer',
-                  background: page === item.key ? '#e8f4f8' : 'transparent',
-                  color: page === item.key ? 'var(--primary)' : '#334155',
-                }}
-              >
-                {item.label}
-              </button>
-            ))}
-          </nav>
-        </div>
-      </header>
-
-      <main className="albasma-container" style={{ marginTop: 20, flex: 1 }}>
-        {loading && (
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))', gap: 14 }}>
-            {Array.from({ length: 8 }).map((_, i) => (
-              <div key={i} className="albasma-skeleton" />
-            ))}
-          </div>
-        )}
-
-        {errorMsg && (
-          <div
-            style={{
-              background: '#fef2f2',
-              border: '1px solid #fecaca',
-              color: '#991b1b',
-              padding: 14,
-              borderRadius: 16,
-              marginBottom: 16,
-            }}
-          >
-            {errorMsg}
-          </div>
-        )}
-
-        {!loading && page === 'home' && (
-          <div style={{ display: 'grid', gap: 28 }}>
-            {/* سلايدر العروض التفاعلي */}
-            <section
-              className="albasma-hero"
-              onMouseEnter={() => setPausedSlider(true)}
-              onMouseLeave={() => setPausedSlider(false)}
-              onTouchStart={(e) => {
-                touchStartX.current = e.touches[0]?.clientX ?? null;
-              }}
-              onTouchEnd={(e) => {
-                if (touchStartX.current === null) return;
-                const endX = e.changedTouches[0]?.clientX ?? touchStartX.current;
-                const diff = touchStartX.current - endX;
-                if (Math.abs(diff) > 40) {
-                  setSlideIndex((prev) =>
-                    diff > 0
-                      ? (prev + 1) % heroSlides.length
-                      : (prev - 1 + heroSlides.length) % heroSlides.length
-                  );
-                }
-                touchStartX.current = null;
-              }}
-            >
-              <div
-                style={{
-                  position: 'relative',
-                  zIndex: 2,
-                  display: 'grid',
-                  gridTemplateColumns: currentSlideImg ? 'repeat(auto-fit, minmax(260px, 1fr))' : '1fr',
-                  gap: 22,
-                  alignItems: 'center',
-                }}
-              >
-                <div>
-                  <span
-                    style={{
-                      display: 'inline-block',
-                      background: 'rgba(255,255,255,0.2)',
-                      padding: '4px 12px',
-                      borderRadius: 999,
-                      fontSize: 12,
-                      fontWeight: 800,
-                      marginBottom: 10,
-                    }}
-                  >
-                    {currentSlide?.badge || 'عرض مميز'}
-                  </span>
-                  <h1 style={{ margin: '0 0 10px', fontSize: 'clamp(22px, 3.8vw, 34px)', fontWeight: 900 }}>
-                    {currentSlide?.title}
-                  </h1>
-                  <p style={{ margin: '0 0 18px', fontSize: 15, lineHeight: 1.7, opacity: 0.95 }}>
-                    {currentSlide?.subtitle}
-                  </p>
-                  <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (linkedSlideProduct) openProductModal(linkedSlideProduct);
-                        else {
-                          setOnlyDiscounted(true);
-                          setPage('products');
-                        }
-                      }}
-                      style={{
-                        background: '#fff',
-                        color: 'var(--primary)',
-                        border: 'none',
-                        borderRadius: 12,
-                        padding: '11px 20px',
-                        fontWeight: 800,
-                        cursor: 'pointer',
-                      }}
-                    >
-                      {linkedSlideProduct ? 'عرض المنتج' : 'تصفح العروض'}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setOnlyDiscounted(false);
-                        setSelectedCategory('الكل');
-                        setPage('products');
-                      }}
-                      style={{
-                        background: 'rgba(255,255,255,0.16)',
-                        color: '#fff',
-                        border: '1px solid rgba(255,255,255,0.4)',
-                        borderRadius: 12,
-                        padding: '11px 20px',
-                        fontWeight: 700,
-                        cursor: 'pointer',
-                      }}
-                    >
-                      كل المنتجات
-                    </button>
-                  </div>
-
-                  {heroSlides.length > 1 && (
-                    <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginTop: 18 }}>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setSlideIndex((prev) => (prev - 1 + heroSlides.length) % heroSlides.length)
-                        }
-                        style={{
-                          width: 32,
-                          height: 32,
-                          borderRadius: '50%',
-                          border: '1px solid rgba(255,255,255,0.45)',
-                          background: 'rgba(255,255,255,0.16)',
-                          color: '#fff',
-                          cursor: 'pointer',
-                          fontWeight: 800,
-                        }}
-                      >
-                        ›
-                      </button>
-                      {heroSlides.map((s, idx) => (
-                        <button
-                          key={s.id}
-                          type="button"
-                          onClick={() => setSlideIndex(idx)}
-                          style={{
-                            width: idx === slideIndex ? 24 : 9,
-                            height: 9,
-                            borderRadius: 999,
-                            border: 'none',
-                            background: idx === slideIndex ? '#fff' : 'rgba(255,255,255,0.45)',
-                            cursor: 'pointer',
-                            transition: 'all 0.22s ease',
-                          }}
-                        />
-                      ))}
-                      <button
-                        type="button"
-                        onClick={() => setSlideIndex((prev) => (prev + 1) % heroSlides.length)}
-                        style={{
-                          width: 32,
-                          height: 32,
-                          borderRadius: '50%',
-                          border: '1px solid rgba(255,255,255,0.45)',
-                          background: 'rgba(255,255,255,0.16)',
-                          color: '#fff',
-                          cursor: 'pointer',
-                          fontWeight: 800,
-                        }}
-                      >
-                        ‹
-                      </button>
-                    </div>
-                  )}
-                </div>
-
-                {currentSlideImg && (
-                  <div
-                    onClick={() => linkedSlideProduct && openProductModal(linkedSlideProduct)}
-                    style={{
-                      background: '#fff',
-                      borderRadius: 20,
-                      padding: 14,
-                      height: 240,
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      cursor: linkedSlideProduct ? 'pointer' : 'default',
-                    }}
-                  >
-                    <img
-                      src={currentSlideImg}
-                      alt={currentSlide.title}
-                      style={{ width: '100%', height: '100%', objectFit: 'contain' }}
-                    />
-                  </div>
-                )}
-              </div>
-            </section>
-
-            {/* الأقسام */}
-            <section>
-              <h2 style={{ margin: '0 0 12px', fontSize: 20, fontWeight: 900 }}>تسوق حسب القسم</h2>
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(122px, 1fr))', gap: 12 }}>
-                {PHARMACY_CONFIG.categories
-                  .filter((c) => c !== 'الكل')
-                  .map((cat) => (
-                    <button
-                      key={cat}
-                      type="button"
-                      className="albasma-cat-tile"
-                      onClick={() => {
-                        setSelectedCategory(cat);
-                        setSelectedSubcategory('الكل');
-                        setOnlyDiscounted(false);
-                        setPage('products');
-                      }}
-                    >
-                      <span
-                        style={{
-                          width: 48,
-                          height: 48,
-                          borderRadius: '50%',
-                          background: '#e8f4f8',
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'center',
-                          fontSize: 22,
-                        }}
-                      >
-                        {CATEGORY_ICONS[cat] || '💊'}
-                      </span>
-                      <span style={{ fontSize: 12, fontWeight: 700, textAlign: 'center' }}>{cat}</span>
-                    </button>
-                  ))}
-              </div>
-            </section>
-
-            {/* العروض */}
-            {offerProducts.length > 0 && (
-              <section>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
-                  <h2 style={{ margin: 0, fontSize: 20, fontWeight: 900 }}>عروض وخصومات</h2>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setOnlyDiscounted(true);
-                      setPage('products');
-                    }}
-                    style={{ background: 'none', border: 'none', color: 'var(--primary)', fontWeight: 800, cursor: 'pointer' }}
-                  >
-                    عرض الكل ←
-                  </button>
-                </div>
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))', gap: 14 }}>
-                  {offerProducts.slice(0, 8).map(renderProductCard)}
-                </div>
-              </section>
-            )}
-
-            {/* المنتجات المختارة */}
-            <section>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
-                <h2 style={{ margin: 0, fontSize: 20, fontWeight: 900 }}>منتجات مختارة</h2>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setOnlyDiscounted(false);
-                    setSelectedCategory('الكل');
-                    setPage('products');
-                  }}
-                  style={{ background: 'none', border: 'none', color: 'var(--primary)', fontWeight: 800, cursor: 'pointer' }}
-                >
-                  تصفح الكل ←
-                </button>
-              </div>
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))', gap: 14 }}>
-                {products.slice(0, 12).map(renderProductCard)}
-              </div>
-            </section>
-          </div>
-        )}
-
-        {!loading && (page === 'products' || page === 'bundles') && (
-          <section>
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
-              <h2 style={{ margin: 0, fontSize: 22, fontWeight: 900 }}>
-                {page === 'bundles' ? 'الباقات' : 'المنتجات'} ({filteredProducts.length})
-              </h2>
-              <div style={{ display: 'flex', gap: 14, fontSize: 13, fontWeight: 700 }}>
-                <label style={{ display: 'inline-flex', gap: 6, alignItems: 'center', cursor: 'pointer' }}>
-                  <input type="checkbox" checked={onlyDeliverable} onChange={(e) => setOnlyDeliverable(e.target.checked)} />
-                  متاح للتوصيل
-                </label>
-                <label style={{ display: 'inline-flex', gap: 6, alignItems: 'center', cursor: 'pointer' }}>
-                  <input type="checkbox" checked={onlyDiscounted} onChange={(e) => setOnlyDiscounted(e.target.checked)} />
-                  خصومات فقط
-                </label>
-              </div>
-            </div>
-
-            {page !== 'bundles' && (
-              <div style={{ display: 'flex', gap: 8, overflowX: 'auto', marginBottom: 14 }}>
-                {PHARMACY_CONFIG.categories.map((cat) => (
-                  <button
-                    key={cat}
-                    type="button"
-                    onClick={() => {
-                      setSelectedCategory(cat);
-                      setSelectedSubcategory('الكل');
-                    }}
-                    style={{
-                      border: '1px solid #cbd5e1',
-                      borderRadius: 999,
-                      padding: '8px 14px',
-                      fontSize: 13,
-                      fontWeight: 700,
-                      whiteSpace: 'nowrap',
-                      cursor: 'pointer',
-                      background: selectedCategory === cat ? 'var(--primary)' : '#fff',
-                      color: selectedCategory === cat ? '#fff' : '#0f172a',
-                    }}
-                  >
-                    {CATEGORY_ICONS[cat] || ''} {cat}
-                  </button>
-                ))}
-              </div>
-            )}
-
-            {selectedCategory === 'الأدوية' && page !== 'bundles' && (
-              <div style={{ display: 'flex', gap: 8, overflowX: 'auto', marginBottom: 16 }}>
-                {PHARMACY_CONFIG.medicineSubcategories.map((sub) => (
-                  <button
-                    key={sub}
-                    type="button"
-                    onClick={() => setSelectedSubcategory(sub)}
-                    style={{
-                      border: '1px solid #cbd5e1',
-                      borderRadius: 10,
-                      padding: '6px 12px',
-                      fontSize: 13,
-                      cursor: 'pointer',
-                      background: selectedSubcategory === sub ? '#085a75' : '#fff',
-                      color: selectedSubcategory === sub ? '#fff' : '#334155',
-                    }}
-                  >
-                    {sub}
-                  </button>
-                ))}
-              </div>
-            )}
-
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))', gap: 14 }}>
-              {filteredProducts.map(renderProductCard)}
-            </div>
-          </section>
-        )}
-
-        {!loading && page === 'cart' && (
-          <section style={{ background: '#fff', borderRadius: 22, padding: 22, border: '1px solid var(--line)', maxWidth: 760, margin: '0 auto', display: 'grid', gap: 12 }}>
-            <h2 style={{ margin: 0 }}>السلة وإتمام الطلب</h2>
-            {cart.length === 0 ? (
-              <p style={{ margin: 0, color: 'var(--muted)' }}>السلة فارغة حالياً.</p>
-            ) : (
-              <>
-                {cart.map((item) => (
-                  <div key={item.product.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid var(--line)', paddingBottom: 10 }}>
-                    <div>
-                      <strong>{item.product.name}</strong>
-                      <div style={{ fontSize: 12, color: 'var(--muted)' }}>{toNum(item.product.price, 0).toFixed(2)} د.ل</div>
-                    </div>
-                    <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-                      <button type="button" onClick={() => updateQty(item.product.id, -1)}>-</button>
-                      <span>{item.quantity}</span>
-                      <button type="button" onClick={() => updateQty(item.product.id, 1)}>+</button>
-                    </div>
-                  </div>
-                ))}
-                <input placeholder="الاسم الكامل" value={customerName} onChange={(e) => setCustomerName(e.target.value)} style={{ padding: 11, borderRadius: 12, border: '1px solid #cbd5e1' }} />
-                <input placeholder="العنوان" value={customerAddress} onChange={(e) => setCustomerAddress(e.target.value)} style={{ padding: 11, borderRadius: 12, border: '1px solid #cbd5e1' }} />
-                <input placeholder="ملاحظات" value={customerNotes} onChange={(e) => setCustomerNotes(e.target.value)} style={{ padding: 11, borderRadius: 12, border: '1px solid #cbd5e1' }} />
-                <strong style={{ fontSize: 18 }}>الإجمالي: {cartTotal.toFixed(2)} د.ل</strong>
-                <button
-                  type="button"
-                  onClick={buildWhatsAppOrder}
-                  style={{ background: '#25d366', color: '#fff', border: 'none', borderRadius: 14, padding: 13, fontWeight: 800, cursor: 'pointer' }}
-                >
-                  إرسال الطلب عبر واتساب
-                </button>
-              </>
-            )}
-          </section>
-        )}
-
-        {!loading && page === 'about' && (
-          <section style={{ background: '#fff', borderRadius: 22, padding: 24, border: '1px solid var(--line)', maxWidth: 740, margin: '0 auto', display: 'grid', gap: 10 }}>
-            <h2 style={{ margin: 0, color: 'var(--primary)' }}>عن {PHARMACY_CONFIG.name}</h2>
-            <p style={{ margin: 0 }}>{PHARMACY_CONFIG.about.tagline}</p>
-            <div><strong>العنوان:</strong> {PHARMACY_CONFIG.about.address}</div>
-            <div><strong>ساعات العمل:</strong> {PHARMACY_CONFIG.about.workingHours}</div>
-            <div><strong>الهاتف:</strong> {PHARMACY_CONFIG.about.phoneDisplay}</div>
-            <div><strong>التوصيل:</strong> {PHARMACY_CONFIG.about.deliveryNote}</div>
-            <div><strong>تنبيه صيدلاني:</strong> {PHARMACY_CONFIG.about.safetyNote}</div>
-          </section>
-        )}
-      </main>
-
-      {cartCount > 0 && page !== 'cart' && (
-        <button type="button" className="albasma-fab" onClick={() => setPage('cart')}>
-          السلة ({cartCount}) · {cartTotal.toFixed(0)} د.ل
-        </button>
-      )}
-
-      <nav className="albasma-mobile-nav">
-        {navItems.map((item) => (
-          <button
-            key={item.key}
-            type="button"
-            onClick={() => setPage(item.key)}
-            style={{
-              border: 'none',
-              background: 'transparent',
-              color: page === item.key ? 'var(--primary)' : '#475569',
-              fontWeight: 800,
-              fontSize: 10,
-              display: 'flex',
-              flexDirection: 'column',
-              alignItems: 'center',
-              gap: 2,
-              cursor: 'pointer',
-            }}
-          >
-            <span style={{ fontSize: 16 }}>{item.icon}</span>
-            <span>{item.label.split(' ')[0]}</span>
-          </button>
-        ))}
-      </nav>
-
-      {activeProduct && (
-        <div className="albasma-modal-backdrop" onClick={() => setActiveProduct(null)}>
-          <div className="albasma-modal-card" onClick={(e) => e.stopPropagation()}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
-              <h3 style={{ margin: 0, fontSize: 19, fontWeight: 900 }}>{activeProduct.name}</h3>
-              <button
-                type="button"
-                onClick={() => setActiveProduct(null)}
-                style={{ border: '1px solid #cbd5e1', background: '#f8fafc', borderRadius: 10, padding: '5px 11px', cursor: 'pointer', fontWeight: 800 }}
-              >
-                ✕
-              </button>
-            </div>
-
-            {resolveImageSrc(activeProduct.image) && (
-              <div
-                onMouseMove={(e) => {
-                  if (!zoomed) return;
-                  const rect = e.currentTarget.getBoundingClientRect();
-                  const x = ((e.clientX - rect.left) / rect.width) * 100;
-                  const y = ((e.clientY - rect.top) / rect.height) * 100;
-                  setPan({ x, y });
-                }}
-                onClick={() => setZoomed((z) => !z)}
-                style={{
-                  height: 330,
-                  borderRadius: 16,
-                  overflow: 'hidden',
-                  background: '#f8fafc',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  cursor: zoomed ? 'zoom-out' : 'zoom-in',
-                  marginBottom: 12,
-                }}
-              >
-                <img
-                  src={resolveImageSrc(activeProduct.image)}
-                  alt={activeProduct.name}
-                  style={{
-                    width: '100%',
-                    height: '100%',
-                    objectFit: 'contain',
-                    transformOrigin: `${pan.x}% ${pan.y}%`,
-                    transform: zoomed ? 'scale(1.85)' : 'scale(1)',
-                    transition: zoomed ? 'none' : 'transform 0.25s ease',
-                  }}
-                />
-              </div>
-            )}
-
-            <div style={{ display: 'flex', gap: 8, marginBottom: 10, flexWrap: 'wrap' }}>
-              <button
-                type="button"
-                onClick={() => setZoomed((z) => !z)}
-                style={{ border: '1px solid #cbd5e1', background: '#fff', borderRadius: 10, padding: '6px 12px', fontSize: 12, fontWeight: 700, cursor: 'pointer' }}
-              >
-                {zoomed ? 'تصغير العدسة' : 'تكبير عدسة 1.8x'}
-              </button>
-              {resolveImageSrc(activeProduct.image) && (
-                <button
-                  type="button"
-                  onClick={() =>
-                    window.open(resolveImageSrc(activeProduct.image), '_blank', 'noopener,noreferrer')
-                  }
-                  style={{ border: '1px solid #cbd5e1', background: '#fff', borderRadius: 10, padding: '6px 12px', fontSize: 12, fontWeight: 700, cursor: 'pointer' }}
-                >
-                  فتح بالحجم الكامل
-                </button>
-              )}
-            </div>
-
-            <p style={{ margin: '0 0 12px', color: '#334155', lineHeight: 1.7 }}>
-              {activeProduct.description || 'لا يوجد شرح إضافي مسجل لهذا الصنف حالياً.'}
-            </p>
-
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
-              <strong style={{ fontSize: 20, color: 'var(--primary)' }}>
-                {toNum(activeProduct.price, 0) > 0
-                  ? `${toNum(activeProduct.price, 0).toFixed(2)} د.ل`
-                  : 'يُحدد مع الصيدلي'}
-              </strong>
-              <div style={{ display: 'flex', gap: 8 }}>
-                <button
-                  type="button"
-                  disabled={!activeProduct.inStock}
-                  onClick={() => {
-                    addToCart(activeProduct, 1);
-                    setActiveProduct(null);
-                  }}
-                  style={{
-                    background: activeProduct.inStock ? 'var(--primary)' : '#cbd5e1',
-                    color: '#fff',
-                    border: 'none',
-                    borderRadius: 12,
-                    padding: '10px 18px',
-                    fontWeight: 800,
-                    cursor: activeProduct.inStock ? 'pointer' : 'not-allowed',
-                  }}
-                >
-                  أضف للسلة
-                </button>
-                <button
-                  type="button"
-                  onClick={() =>
-                    window.open(
-                      buildWhatsAppUrl(
-                        `مرحباً ${PHARMACY_CONFIG.name}، أود الاستفسار عن: ${activeProduct.name}`
-                      ),
-                      '_blank',
-                      'noopener,noreferrer'
-                    )
-                  }
-                  style={{ background: '#25d366', color: '#fff', border: 'none', borderRadius: 12, padding: '10px 14px', fontWeight: 800, cursor: 'pointer' }}
-                >
-                  استفسار
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
-    </div>
-  );
-}
-
-export default function App() {
-  return (
-    <ErrorBoundary>
-      <PharmacyApp />
-    </ErrorBoundary>
-  );
-}
+                  position: 'absolute',
+                  right: 10,
+                  top: '50%',
+                  transform: 'transla
