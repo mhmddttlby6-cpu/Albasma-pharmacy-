@@ -3,8 +3,6 @@ import { FilterDrawer } from './components/FilterDrawer';
 import { Header } from './components/Header';
 import { ProductCard } from './components/ProductCard';
 import { ProductModal } from './components/ProductModal';
-import { PHARMACY_CONFIG } from './config';
-import logoImg from './logo.png';
 import { MACOM_STYLES } from './styles';
 import type { CartItem, OfferSlide, PageKey, PriceBucket, Product } from './types';
 import {
@@ -14,13 +12,66 @@ import {
   getDiscountPercent,
   inPriceRange,
   matchesSearch,
-  normalizeArabic,
   normalizeProduct,
   POPULAR_SEARCHES,
   resolveImageSrc,
   SECTION_BLOCKS,
   toNum,
 } from './utils';
+
+interface PharmacyConfigShape {
+  name: string;
+  logoUrl: string;
+  whatsappNumber: string;
+  categories: string[];
+  appScriptExecUrl: string;
+  about: {
+    tagline: string;
+    address: string;
+    workingHours: string;
+    deliveryNote: string;
+    phoneDisplay: string;
+    safetyNote: string;
+  };
+}
+
+const FALLBACK_CONFIG: PharmacyConfigShape = {
+  name: 'صيدلية البسمة المركزية',
+  logoUrl: '',
+  whatsappNumber: '',
+  categories: [],
+  appScriptExecUrl: '',
+  about: {
+    tagline: 'رعاية صيدلانية موثوقة وأصناف أصلية',
+    address: 'ليبيا',
+    workingHours: 'يومياً من 9:00 صباحاً حتى 11:00 مساءً',
+    deliveryNote: 'توصيل سريع داخل المنطقة',
+    phoneDisplay: '',
+    safetyNote: 'يرجى استشارة الصيدلي قبل استخدام الأدوية.',
+  },
+};
+
+function readPharmacyConfig(): PharmacyConfigShape {
+  const globModules = import.meta.glob('./config.{ts,tsx,js,jsx}', { eager: true }) as Record<
+    string,
+    { PHARMACY_CONFIG?: Partial<PharmacyConfigShape> }
+  >;
+  const firstKey = Object.keys(globModules)[0];
+  const cfg = firstKey ? globModules[firstKey]?.PHARMACY_CONFIG : undefined;
+  if (!cfg) return FALLBACK_CONFIG;
+
+  return {
+    ...FALLBACK_CONFIG,
+    ...cfg,
+    about: {
+      ...FALLBACK_CONFIG.about,
+      ...(cfg.about || {}),
+    },
+  };
+}
+
+const PHARMACY_CONFIG = readPharmacyConfig();
+const FALLBACK_LOGO_SRC = `${(import.meta.env.BASE_URL || '/').replace(/\/?$/, '/')}logo.png`;
 
 class ErrorBoundary extends Component<
   { children: React.ReactNode },
@@ -80,7 +131,7 @@ function PharmacyApp() {
   const [modalQty, setModalQty] = useState<number>(1);
   const [modalTab, setModalTab] = useState<'details' | 'reviews'>('details');
   const [addedId, setAddedId] = useState<string>('');
-  const [logoSrc, setLogoSrc] = useState<string>(logoImg || PHARMACY_CONFIG.logoUrl);
+  const [logoSrc, setLogoSrc] = useState<string>(PHARMACY_CONFIG.logoUrl || FALLBACK_LOGO_SRC);
 
   const [cart, setCart] = useState<CartItem[]>(() => {
     try {
@@ -354,7 +405,11 @@ function PharmacyApp() {
       <Header
         logoSrc={logoSrc}
         onLogoError={() => {
-          if (logoSrc !== PHARMACY_CONFIG.logoUrl) setLogoSrc(PHARMACY_CONFIG.logoUrl);
+          if (logoSrc !== FALLBACK_LOGO_SRC && PHARMACY_CONFIG.logoUrl) {
+            setLogoSrc(FALLBACK_LOGO_SRC);
+          } else {
+            setLogoSrc('');
+          }
         }}
         cartCount={cartCount}
         wishlistCount={wishlist.length}
@@ -693,22 +748,53 @@ function PharmacyApp() {
         )}
       </main>
 
-      <footer style={{ background: '#f8fafc', borderTop: '2px solid var(--brand-green)', padding: '28px 0', marginTop: 32 }}>
+      <footer
+        style={{
+          background: '#f8fafc',
+          borderTop: '2px solid var(--brand-green)',
+          padding: '28px 0',
+          marginTop: 32,
+        }}
+      >
         <div className="macom-container" style={{ textAlign: 'center', display: 'grid', gap: 10 }}>
           <div style={{ fontWeight: 900, fontSize: 20, color: '#166534' }}>
             {PHARMACY_CONFIG.name} تسعد بخدمتكم
           </div>
-          <div style={{ display: 'flex', justifyContent: 'center', gap: 16, flexWrap: 'wrap', fontSize: 13 }}>
-            <button type="button" onClick={() => setPage('about')} style={{ background: 'none', border: 'none', cursor: 'pointer', fontWeight: 700 }}>
+          <div
+            style={{
+              display: 'flex',
+              justifyContent: 'center',
+              gap: 16,
+              flexWrap: 'wrap',
+              fontSize: 13,
+            }}
+          >
+            <button
+              type="button"
+              onClick={() => setPage('about')}
+              style={{ background: 'none', border: 'none', cursor: 'pointer', fontWeight: 700 }}
+            >
               عن الصيدلية
             </button>
-            <button type="button" onClick={() => setPage('products')} style={{ background: 'none', border: 'none', cursor: 'pointer', fontWeight: 700 }}>
+            <button
+              type="button"
+              onClick={() => setPage('products')}
+              style={{ background: 'none', border: 'none', cursor: 'pointer', fontWeight: 700 }}
+            >
               المنتجات
             </button>
-            <button type="button" onClick={() => setPage('wishlist')} style={{ background: 'none', border: 'none', cursor: 'pointer', fontWeight: 700 }}>
+            <button
+              type="button"
+              onClick={() => setPage('wishlist')}
+              style={{ background: 'none', border: 'none', cursor: 'pointer', fontWeight: 700 }}
+            >
               المفضلة
             </button>
-            <button type="button" onClick={() => setPage('cart')} style={{ background: 'none', border: 'none', cursor: 'pointer', fontWeight: 700 }}>
+            <button
+              type="button"
+              onClick={() => setPage('cart')}
+              style={{ background: 'none', border: 'none', cursor: 'pointer', fontWeight: 700 }}
+            >
               السلة
             </button>
           </div>
@@ -723,15 +809,36 @@ function PharmacyApp() {
           type="button"
           onClick={() => setPage('about')}
           aria-label="مساعدة"
-          style={{ width: 46, height: 46, borderRadius: '50%', border: 'none', background: 'var(--brand-green)', color: '#fff', fontSize: 20, fontWeight: 900, cursor: 'pointer' }}
+          style={{
+            width: 46,
+            height: 46,
+            borderRadius: '50%',
+            border: 'none',
+            background: 'var(--brand-green)',
+            color: '#fff',
+            fontSize: 20,
+            fontWeight: 900,
+            cursor: 'pointer',
+          }}
         >
           ؟
         </button>
         <button
           type="button"
-          onClick={() => window.open(buildWhatsAppUrl(`مرحباً ${PHARMACY_CONFIG.name}`), '_blank', 'noopener,noreferrer')}
+          onClick={() =>
+            window.open(buildWhatsAppUrl(`مرحباً ${PHARMACY_CONFIG.name}`), '_blank', 'noopener,noreferrer')
+          }
           aria-label="واتساب"
-          style={{ width: 52, height: 52, borderRadius: '50%', border: 'none', background: '#25d366', color: '#fff', fontSize: 24, cursor: 'pointer' }}
+          style={{
+            width: 52,
+            height: 52,
+            borderRadius: '50%',
+            border: 'none',
+            background: '#25d366',
+            color: '#fff',
+            fontSize: 24,
+            cursor: 'pointer',
+          }}
         >
           💬
         </button>
@@ -825,14 +932,24 @@ function PharmacyApp() {
 
       {searchOpen && (
         <div className="macom-drawer-backdrop" onClick={() => setSearchOpen(false)}>
-          <aside className="macom-drawer" style={{ width: '100%', maxWidth: 680 }} onClick={(e) => e.stopPropagation()}>
+          <aside
+            className="macom-drawer"
+            style={{ width: '100%', maxWidth: 680 }}
+            onClick={(e) => e.stopPropagation()}
+          >
             <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
               <input
                 autoFocus
                 placeholder="ابحث..."
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                style={{ flex: 1, padding: 12, borderRadius: 12, border: '2px solid var(--brand-green)', fontSize: 15 }}
+                style={{
+                  flex: 1,
+                  padding: 12,
+                  borderRadius: 12,
+                  border: '2px solid var(--brand-green)',
+                  fontSize: 15,
+                }}
               />
               <button type="button" onClick={() => setSearchOpen(false)}>
                 ✕
@@ -853,7 +970,14 @@ function PharmacyApp() {
                       setSearchOpen(false);
                       setPage('products');
                     }}
-                    style={{ background: '#f1f5f9', border: 'none', borderRadius: 999, padding: '6px 14px', fontWeight: 700, cursor: 'pointer' }}
+                    style={{
+                      background: '#f1f5f9',
+                      border: 'none',
+                      borderRadius: 999,
+                      padding: '6px 14px',
+                      fontWeight: 700,
+                      cursor: 'pointer',
+                    }}
                   >
                     {c}
                   </button>
@@ -871,7 +995,15 @@ function PharmacyApp() {
                     key={term}
                     type="button"
                     onClick={() => setSearchQuery(term)}
-                    style={{ textAlign: 'right', background: 'none', border: 'none', padding: '6px 2px', fontSize: 14, color: '#334155', cursor: 'pointer' }}
+                    style={{
+                      textAlign: 'right',
+                      background: 'none',
+                      border: 'none',
+                      padding: '6px 2px',
+                      fontSize: 14,
+                      color: '#334155',
+                      cursor: 'pointer',
+                    }}
                   >
                     🔍 {term}
                   </button>
