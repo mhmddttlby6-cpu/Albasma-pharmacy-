@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { PHARMACY_CONFIG } from '../config';
+import logoImg from '../logo.png';
 
 interface Product {
   id: string;
