@@ -940,4 +940,5 @@ function PharmacyApp() {
                   position: 'absolute',
                   right: 10,
                   top: '50%',
-                  transform: 'transla
+                  transform: 'translateY(-50%)',
+
